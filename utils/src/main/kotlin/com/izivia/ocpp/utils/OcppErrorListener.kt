@@ -81,6 +81,11 @@ class OcppErrorEvent(
  * Observes the failures of the toolkit while processing OCPP messages. It cannot change how they are handled: the
  * answer sent to the peer is the same with and without a listener, though a slow listener delays it.
  *
+ * The [OcppErrorEvent.cause] it receives is the original exception, whose message the toolkit's own logs leave
+ * out: that message, and those of its causes, may quote a payload fragment, an id tag or a credential, and so may
+ * [OcppErrorEvent.toString], which renders it. Sanitize the cause before reporting it to an external system, such as
+ * an error tracker or a metrics backend.
+ *
  * It is called concurrently, possibly on the server's I/O thread, and must not block: a blocked call delays every
  * charging station served by that thread. On a charging station, it is called on the thread that handles the call of
  * the central system, before the answer is sent: a blocked call delays that answer, and the call timeout of the client
