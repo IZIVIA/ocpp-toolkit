@@ -12,7 +12,9 @@ import com.izivia.ocpp.utils.OcppErrorCategory
 import com.izivia.ocpp.utils.OcppErrorEvent
 import com.izivia.ocpp.utils.OcppErrorListener
 import com.izivia.ocpp.utils.TimestampZoneContext
+import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.utils.notifySafely
+import com.izivia.ocpp.utils.redactedForLog
 import com.izivia.ocpp.wamp.messages.WampMessage
 import com.izivia.ocpp.wamp.messages.WampMessageMeta
 import com.izivia.ocpp.wamp.messages.WampMessageType
@@ -35,7 +37,7 @@ internal fun getJsonMapper(ocppVersion: OcppVersion) = when (ocppVersion) {
  * of this message are left out of it, since they may carry an id tag or a credential.
  */
 internal fun <P> WampMessage.resultOf(msgId: String, action: String, parse: (String) -> P): P {
-    check(this.msgId == msgId) { "Wrong response received for [$msgId] [$action]: [${this.msgId}] received" }
+    check(this.msgId == msgId) { "Wrong response received for [$msgId] [$action]: [${this.msgId.escapedForLog()}] received" }
     return when (msgType) {
         WampMessageType.CALL_RESULT -> parse(payload)
         WampMessageType.CALL_ERROR -> throw OcppCallErrorException(payload)
@@ -85,8 +87,12 @@ internal fun <T : Any> answerCall(
         failureCategory = OcppErrorCategory.PROTOCOL_ERROR
         WampMessage.CallResult(msg.msgId, parser.mapPayloadToString(response))
     } catch (e: Exception) { // TODO Better mapping of exceptions https://izivia.atlassian.net/browse/IDEV-497
-        // the exception message may quote the payload: only its class is logged
-        logger.error("${e.javaClass.name} while handling ${msg.action} [msgId=${msg.msgId}]")
+        // the exception message may quote the payload: it is logged as a redacted copy, which keeps its class and
+        // stack trace. Without an error listener, the default, this log is the only place the failure is located.
+        logger.error(
+            "${e.javaClass.name} while handling ${msg.action?.escapedForLog()} [msgId=${msg.msgId.escapedForLog()}]",
+            e.redactedForLog()
+        )
         errorListener?.notifySafely(
             OcppErrorEvent(
                 failureCategory,
