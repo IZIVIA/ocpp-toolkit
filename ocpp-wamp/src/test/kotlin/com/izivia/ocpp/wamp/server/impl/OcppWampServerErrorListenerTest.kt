@@ -3,6 +3,7 @@ package com.izivia.ocpp.wamp.server.impl
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import com.izivia.ocpp.CSOcppId
 import com.izivia.ocpp.OcppVersion.OCPP_1_6
@@ -10,6 +11,7 @@ import com.izivia.ocpp.utils.MessageErrorCode
 import com.izivia.ocpp.utils.OcppErrorCategory
 import com.izivia.ocpp.utils.OcppErrorEvent
 import com.izivia.ocpp.utils.OcppErrorListener
+import com.izivia.ocpp.utils.RedactedThrowable
 import com.izivia.ocpp.wamp.getFreePort
 import com.izivia.ocpp.wamp.messages.WampMessage
 import com.izivia.ocpp.wamp.messages.WampMessageMeta
@@ -471,7 +473,7 @@ class OcppWampServerErrorListenerTest {
     }
 
     @Test
-    fun `should log an answered handler failure once with its class only`() {
+    fun `should log an answered handler failure once with its redacted stack trace`() {
         val websocket = connect(FakeWebsocket(), mutableListOf()) { throw handlerFailure }
 
         val warnings = warningsOf { websocket.triggerMessage(WsMessage(call)) }
@@ -480,7 +482,7 @@ class OcppWampServerErrorListenerTest {
     }
 
     @Test
-    fun `should log an answered call the executor rejects once with its class only`() {
+    fun `should log an answered call the executor rejects once with its redacted stack trace`() {
         val (_, websocket) = connectApp(FakeWebsocket(), mutableListOf(), rejectingSettings)
 
         val warnings = warningsOf { websocket.triggerMessage(WsMessage(call)) }
@@ -557,7 +559,13 @@ class OcppWampServerErrorListenerTest {
             get { formattedMessage }.contains("($category)")
             get { formattedMessage }.contains(cause.javaClass.name)
             get { formattedMessage }.not().contains(SENTINEL)
-            get { throwableProxy }.isNull()
+            // a redacted copy: the stack trace of the failure, without its message
+            get { throwableProxy }.isNotNull().and {
+                get { className }.isEqualTo(RedactedThrowable::class.java.name)
+                get { message }.isEqualTo(cause.javaClass.name)
+                get { stackTraceElementProxyArray.map { it.stackTraceElement } }.isEqualTo(cause.stackTrace.toList())
+                get { ThrowableProxyUtil.asString(this) }.not().contains(SENTINEL)
+            }
         }
     }
 

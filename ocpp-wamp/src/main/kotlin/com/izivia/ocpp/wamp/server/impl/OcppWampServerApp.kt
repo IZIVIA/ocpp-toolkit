@@ -389,7 +389,9 @@ class OcppWampServerApp(
 
     /**
      * Answers the call [message], failed with [failure] of [category], with an `InternalError` CALLERROR that never
-     * carries the failure, and logs it once with the class of the failure only, since its message may quote a frame.
+     * carries the failure, and logs it once with a redacted copy of the failure, which keeps the classes and stack
+     * traces of its chain without any message, since a message may quote a frame. Without an error listener, the
+     * default, that log is the only place the failing code line can reach.
      * A send that fails is the network failing, which is not reported again: it is only logged, without its message.
      */
     private fun ChargingStationConnection.answerFailedCall(
@@ -399,7 +401,8 @@ class OcppWampServerApp(
     ) {
         logger.warn(
             "$logContext ${message.logRef()} call failed ($category)" +
-                " - answered InternalError: ${failure.javaClass.name}"
+                " - answered InternalError: ${failure.javaClass.name}",
+            failure.redactedForLog()
         )
         try {
             ws.send(WsMessage(internalErrorFor(message.msgId).toJson()))

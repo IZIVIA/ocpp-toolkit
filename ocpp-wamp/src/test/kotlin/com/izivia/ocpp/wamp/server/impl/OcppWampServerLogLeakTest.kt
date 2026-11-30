@@ -8,6 +8,7 @@ import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.izivia.ocpp.CSOcppId
 import com.izivia.ocpp.OcppVersion.OCPP_1_6
+import com.izivia.ocpp.utils.RedactedThrowable
 import com.izivia.ocpp.wamp.getFreePort
 import com.izivia.ocpp.wamp.messages.WampMessage
 import com.izivia.ocpp.wamp.messages.WampMessageMeta
@@ -128,6 +129,24 @@ class OcppWampServerLogLeakTest {
             }
         }
         logs.expectNoLeak(sentinel)
+    }
+
+    @Test
+    fun `a throwing handler is logged with its redacted stack trace`() = withLogs { logs ->
+        val sentinel = sentinel()
+        val failure = IllegalStateException("""cannot handle [2,"m-trace","Heartbeat",{"idTag":"$sentinel"}]""")
+        withStation({ throw failure }) { station ->
+            station.ws.send("""[2,"m-trace","Heartbeat",{}]""")
+            logs.awaitEvent("call failure") { it.formattedMessage.contains("[m-trace] [Heartbeat] call failed") }
+        }
+        // without an error listener, the default, this log is the only place the failing code line can reach
+        val logged = logs.events().single { it.formattedMessage.contains("[m-trace] [Heartbeat] call failed") }
+        expectThat(logged.throwableProxy).isNotNull().and {
+            get { className }.isEqualTo(RedactedThrowable::class.java.name)
+            get { message }.isEqualTo(IllegalStateException::class.java.name)
+            get { stackTraceElementProxyArray.map { it.stackTraceElement } }.isEqualTo(failure.stackTrace.toList())
+            get { ThrowableProxyUtil.asString(this) }.not().contains(sentinel)
+        }
     }
 
     @Test
