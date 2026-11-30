@@ -11,6 +11,7 @@ import com.izivia.ocpp.transport.ServerTransport
 import com.izivia.ocpp.utils.OcppErrorCategory
 import com.izivia.ocpp.utils.OcppErrorEvent
 import com.izivia.ocpp.utils.OcppErrorListener
+import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.utils.notifySafely
 import org.http4k.contract.contract
 import org.http4k.contract.div
@@ -101,7 +102,11 @@ class OcppSoapServerTransport private constructor(
         acceptingHandler?.onAction(message)
             ?.let { Response(OK).body(it.payload) }
             ?: Response(NOT_FOUND).also {
-                logger.warn("no action handler found for $message")
+                // the payload and the header values may hold an id tag or a credential: metadata only
+                logger.warn(
+                    "[${ocppId.escapedForLog()}] no action handler found for ${action.escapedForLog()}" +
+                        " - payload length=${message.payload.length}"
+                )
                 // anyone can reach this route: a refused charging station must not produce events about its chosen id
                 if (acceptingHandler != null) {
                     errorListener?.notifySafely(
