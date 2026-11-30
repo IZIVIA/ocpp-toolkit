@@ -90,7 +90,8 @@ internal fun <T : Any> answerCall(
         // the exception message may quote the payload: it is logged as a redacted copy, which keeps its class and
         // stack trace. Without an error listener, the default, this log is the only place the failure is located.
         logger.error(
-            "${e.javaClass.name} while handling ${msg.action?.escapedForLog()} [msgId=${msg.msgId.escapedForLog()}]",
+            "[${meta.ocppId.escapedForLog()}] ${e.javaClass.name} while handling " +
+                "${msg.action?.escapedForLog()} [msgId=${msg.msgId.escapedForLog()}]",
             e.redactedForLog()
         )
         errorListener?.notifySafely(

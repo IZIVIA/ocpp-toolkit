@@ -1,5 +1,6 @@
 package com.izivia.ocpp.websocket.test
 
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import com.izivia.ocpp.core16.model.authorize.AuthorizeReq
 import com.izivia.ocpp.core16.model.authorize.AuthorizeResp
 import com.izivia.ocpp.core16.model.common.IdTagInfo
@@ -168,6 +169,26 @@ class WebsocketServerErrorListenerTest {
             contains("while handling Authorize [msgId=msg-1\\u000d\\u000aFORGED]")
         }
         expectNoRawLineBreak(logs)
+    }
+
+    @Test
+    fun `should log a throwing callback with its station id and redacted stack trace`() {
+        val sentinelFailure = IllegalStateException("handler failure for $SENTINEL")
+
+        // without an error listener, the default, the log is the only place the stack trace of the failure can reach
+        val logs = withToolkitLogs { exchange(authorize, { throw sentinelFailure }, listener = null) }
+
+        val failure = logs.single { it.formattedMessage.contains("while handling Authorize") }
+        expectThat(failure) {
+            get { formattedMessage }.contains("[$OCPP_ID]")
+            get { formattedMessage }.not().contains(SENTINEL)
+            get { throwableProxy }.isNotNull().and {
+                get { message }.isEqualTo(IllegalStateException::class.java.name)
+                get { stackTraceElementProxyArray.map { it.stackTraceElement } }
+                    .isEqualTo(sentinelFailure.stackTrace.toList())
+                get { ThrowableProxyUtil.asString(this) }.not().contains(SENTINEL)
+            }
+        }
     }
 
     /** OCPP-J 1.6 and 2.0.1 §4.2.3: "If there are no error details you MUST fill in an empty object {}." */
