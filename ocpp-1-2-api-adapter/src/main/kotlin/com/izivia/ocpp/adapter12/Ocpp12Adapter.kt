@@ -54,6 +54,8 @@ import com.izivia.ocpp.operation.information.OperationExecution
 import com.izivia.ocpp.operation.information.RequestMetadata
 import com.izivia.ocpp.operation.information.RequestStatus
 import com.izivia.ocpp.transport.ClientTransport
+import com.izivia.ocpp.utils.escapedForLog
+import com.izivia.ocpp.utils.redactedForLog
 import kotlin.time.Duration.Companion.milliseconds
 import org.mapstruct.factory.Mappers
 import org.slf4j.LoggerFactory
@@ -127,7 +129,11 @@ class Ocpp12Adapter(
         request: MeterValuesReq,
         cause: Exception
     ): OperationExecution<MeterValuesReq, MeterValuesResp> {
-        logger.warn(cause.message)
+        // an exception message may quote a payload: the failure is logged by its class and stack trace
+        logger.warn(
+            "[${meta.chargingStationId.escapedForLog()}] MeterValues not sent: ${cause.javaClass.name}",
+            cause.redactedForLog()
+        )
         return OperationExecution(ExecutionMetadata(meta, RequestStatus.NOT_SEND), request, MeterValuesResp())
     }
 

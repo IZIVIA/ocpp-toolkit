@@ -57,6 +57,8 @@ import com.izivia.ocpp.operation.information.RequestMetadata
 import com.izivia.ocpp.operation.information.RequestStatus
 import com.izivia.ocpp.security16.SecurityChargePointOperations
 import com.izivia.ocpp.transport.ClientTransport
+import com.izivia.ocpp.utils.escapedForLog
+import com.izivia.ocpp.utils.redactedForLog
 import org.mapstruct.factory.Mappers
 import org.slf4j.LoggerFactory
 import java.net.ConnectException
@@ -147,7 +149,11 @@ class Ocpp16Adapter(
             .let { operations.meterValues(meta, mapper.genToCoreReq(it)) }
         OperationExecution(response.executionMeta, request, mapper.coreToGenResp(response.response))
     } catch (e: IllegalStateException) {
-        logger.warn(e.message)
+        // an exception message may quote a payload: the failure is logged by its class and stack trace
+        logger.warn(
+            "[${meta.chargingStationId.escapedForLog()}] MeterValues not sent: ${e.javaClass.name}",
+            e.redactedForLog()
+        )
         OperationExecution(ExecutionMetadata(meta, RequestStatus.NOT_SEND), request, MeterValuesResp())
     }
 
