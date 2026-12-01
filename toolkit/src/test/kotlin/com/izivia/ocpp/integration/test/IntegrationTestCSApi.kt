@@ -168,7 +168,7 @@ class IntegrationTestCSApi {
     fun init() {
         transport = OcppWampServer.newServer(setOf(OcppVersion.OCPP_1_6, OcppVersion.OCPP_2_0))
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: String): Boolean = "chargePoint2" == ocppId
+            override fun accept(ocppId: String): Boolean = "chargepoint2" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage =
                 when (msg.action?.lowercase()) {

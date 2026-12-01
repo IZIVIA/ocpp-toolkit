@@ -58,8 +58,8 @@ class UndertowOcppWampServerFilterTest {
     private val servers = mutableListOf<Http4kServer>()
 
     init {
-        wamp.register(handler("H1") { it == "CS1" })
-        wamp.register(handler("H2") { it == "CS2" })
+        wamp.register(handler("H1") { it == "cs1" })
+        wamp.register(handler("H2") { it == "cs2" })
     }
 
     @AfterEach

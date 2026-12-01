@@ -62,13 +62,16 @@ class WampRefusedHandshakeTest {
             setOf(OCPP_1_6),
             listeners = EventsListeners(onWsReconnectHandler = { id, _ -> reconnected += id })
         )
-        wamp.register(handler(accept = { it == "CP1" }))
+        // the handlers receive one lowercased id whatever the case sent: the refusal comes from the moment instead
+        val provisioned = AtomicBoolean(true)
+        wamp.register(handler(accept = { provisioned.get() }))
         val server = wamp.asServer(port).start()
         val accepted = answeringClient("CP1")
         val refused = answeringClient("cp1")
 
         try {
             accepted.connect()
+            provisioned.set(false)
 
             val attempt = runCatching { refused.connect() }
             val answer = wamp.sendBlocking("CP1", WampMessage.Call("1", "Reset", "{}"), timeoutInMs = 5_000)

@@ -78,7 +78,8 @@ class SecurityProfileAuthorizer(
         // split as bytes: the username cannot hold a ':', but an OCPP 1.6 binary password can, and is not UTF-8
         val colon = credentials.indexOf(':'.code.toByte())
         if (colon < 0) return Credentials.Invalid(Reason.MALFORMED_CREDENTIALS)
-        if (String(credentials, 0, colon, Charsets.UTF_8) != request.ocppId) {
+        // the identity is case-insensitive (an identifierString, OCPP 2.0.1 Part 4 §3.1.1 and Part 2 §2.1.4)
+        if (!String(credentials, 0, colon, Charsets.UTF_8).equals(request.ocppId, ignoreCase = true)) {
             return Credentials.Invalid(Reason.USERNAME_MISMATCH)
         }
         return Credentials.Password(credentials.copyOfRange(colon + 1, credentials.size))

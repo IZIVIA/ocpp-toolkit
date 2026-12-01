@@ -331,7 +331,7 @@ class WampDispatchedAdmissionTest {
     fun `dispatched admission keeps the statuses and the subprotocol of the handshake`() {
         val wamp = wampServer(
             authorizer = { request -> request.headers.any { (name, value) -> name == "Authorization" && value == AUTHORIZED.second } },
-            accept = { ocppId -> if (ocppId == "BOOM") error("handler store unavailable") else ocppId != "REFUSED" }
+            accept = { ocppId -> if (ocppId == "boom") error("handler store unavailable") else ocppId != "refused" }
         )
         val server = start(AdmissionExecution.Dispatched(maxConcurrent = 4, timeout = Duration.ofSeconds(10)), wamp)
 

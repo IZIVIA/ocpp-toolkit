@@ -100,7 +100,7 @@ class SettingsErrorListenerTest {
         val port = freePort()
         val csms = OcppWampServer.newServer(setOf(OcppVersionWamp.OCPP_1_6))
         csms.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: String): Boolean = ocppId == "CS1"
+            override fun accept(ocppId: String): Boolean = ocppId == "cs1"
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         val server = csms.asServer(port)
