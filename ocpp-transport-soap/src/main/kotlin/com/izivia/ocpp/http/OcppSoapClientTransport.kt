@@ -8,6 +8,7 @@ import com.izivia.ocpp.transport.RequestHeaders
 import com.izivia.ocpp.utils.OcppErrorCategory
 import com.izivia.ocpp.utils.OcppErrorEvent
 import com.izivia.ocpp.utils.OcppErrorListener
+import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.utils.fault.FAULT
 import com.izivia.ocpp.utils.notifySafely
 import org.http4k.client.JavaHttpClient
@@ -87,7 +88,11 @@ class OcppSoapClientTransport private constructor(
         handlers.firstNotNullOfOrNull { it(message) }
             ?.let { Response(Status.OK).body(it.payload) }
             ?: Response(Status.NOT_FOUND).also {
-                logger.warn("no action handler found for $message")
+                // the payload may hold an id tag or a credential: metadata only
+                logger.warn(
+                    "[${ocppId.escapedForLog()}] no action handler found for ${action.escapedForLog()}" +
+                        " - payload length=${payload.length}"
+                )
                 errorListener?.notifySafely(
                     // the parser turns an envelope it cannot read into a Fault, without the cause
                     if (action == FAULT) {
@@ -153,8 +158,13 @@ class OcppSoapClientTransport private constructor(
         return if (response.status == Status.OK) {
             ocppSoapParser.parseResponseFromSoap(response.bodyString(), clazz).payload
         } else {
-            logger.warn("an error occurred. response = $response")
-            throw OcppCallErrorException(response.bodyString())
+            val body = response.bodyString()
+            // the body and the header values of the response may quote the request or a credential: metadata only
+            logger.warn(
+                "[${ocppId.escapedForLog()}] ${action.escapedForLog()} call failed with HTTP ${response.status.code}" +
+                    " - body length=${body.length}"
+            )
+            throw OcppCallErrorException(body)
         }
     }
 

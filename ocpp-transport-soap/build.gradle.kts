@@ -17,6 +17,7 @@ dependencies {
 
     testImplementation(project(":ocpp-1-6-soap"))
     testImplementation(kotlin("test-junit"))
+    testImplementation("ch.qos.logback:logback-classic:_")
 }
 
 java {

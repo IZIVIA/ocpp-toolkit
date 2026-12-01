@@ -611,6 +611,34 @@ Failures that already reach your code as an exception, such as a failing `sendMe
 the failures an adapter of the generic API turns into a result, nor the slow handlers of a charging station: its
 WebSocket client does not time them out.
 
+## Logging
+
+The toolkit logs through SLF4J. Its regular loggers emit metadata only, at every level: the charging station id, the
+message id, the action, the frame type and length. A charging station controls its id, its message ids, its actions and
+its close reasons, so they are escaped and bounded. An exception is logged by its class and stack trace, without its
+message nor the messages of its causes, which may quote a payload, an id tag or a credential. The exceptions the
+toolkit builds do not quote payloads either: a call is named by its message id and action, and the server URI of a
+client loses its credentials and query string. Only `OcppCallErrorException` differs: its message is the error details
+of the peer's `CALLERROR`, so do not log it as is.
+
+Raw OCPP frames, payloads included, go to one logger only, `com.izivia.ocpp.wamp.frames`, at `TRACE`, as `[IN]` and
+`[OUT]` lines. It is off by default: logback without any configuration logs at `DEBUG`, and so does a root logger set
+to `DEBUG`, which both leave `TRACE` out, so there is nothing to pin in production. Turn it on for a diagnosis only,
+by setting that logger to `TRACE` in your `logback.xml`, knowing that the frames then logged hold id tags and any
+credential a payload carries:
+
+```xml
+<logger name="com.izivia.ocpp.wamp.frames" level="TRACE"/>
+```
+
+It inherits its level, so any ancestor logger set to `TRACE` turns it on too: `com.izivia.ocpp.wamp`,
+`com.izivia.ocpp` or the root.
+
+The `cause` given to an `OcppErrorListener` is the original exception, message included: sanitize it before reporting
+it to an external system such as Sentry or a metrics backend (see [Observing OCPP errors](#observing-ocpp-errors)).
+`com.izivia.ocpp.utils.redactedForLog()`, which the toolkit's own logs use, gives a copy of it that keeps the classes
+and stack traces of its chain without any message.
+
 ## Code Organisation
 
 The main entry point is in the module `toolkit`, which provides access to all the apis and all ocpp versions.

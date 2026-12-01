@@ -17,6 +17,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Added
 
+- `utils`: `redactedForLog()` and `escapedForLog()`, the helpers the toolkit's own logs use; `redactedForLog()` gives a copy of a throwable, such as the cause an `OcppErrorListener` receives, without any message (#176)
 - `ocpp-wamp`: `EventsListeners` gains `onWsPingHandler` and `onWsPongHandler`, which receive a `WsControlFrameEvent` (charging station id, WebSocket connection id, upgrade headers, reception time) for the station's current connection. A frame is always reported before the reconnection or close event that ends its connection (#124)
 - `ocpp-transport`: `ServerTransport.shutdown()` (no-op by default) for a graceful shutdown. `WebsocketServer` delegates it to `OcppWampServer.shutdown()`, which now also waits, up to `timeoutInMs`, for inbound calls still in flight (#122)
 - `ocpp-transport`: `ClientTransport.execute`, `ServerTransport.execute` and `Iterable<ServerTransport>.transportFor` replace the `sendMessage` boilerplate that was copied in every `Real*Operations` class (#121)
@@ -49,6 +50,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
 - `ocpp-wamp`: a failed inbound CALL on `OcppWampServer` is answered with one `InternalError` `CALLERROR` instead of leaving the station waiting (#175)
 - `ocpp-transport-websocket`: when a call handler of `WebsocketServer` or `WebsocketClient` fails, the `CALLERROR` sent back carries the fixed description `Internal error` and an empty `{}` details object, as OCPP-J requires; the exception message is no longer sent to the peer. A toolkit caller receiving such a `CALLERROR` gets an `OcppCallErrorException` whose payload is `{}`. `OcppCallErrorPayload` is deprecated (#174)
 - `ocpp-wamp`: the server answers a call with no matching action handler with a valid `[4,"<id>","InternalError","No action handler found",{}]` frame instead of invalid JSON, and no longer echoes the call payload (#127)
