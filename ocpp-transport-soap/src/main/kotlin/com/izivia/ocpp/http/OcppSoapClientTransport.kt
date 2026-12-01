@@ -66,7 +66,8 @@ class OcppSoapClientTransport private constructor(
     private val server: Http4kServer
     private val client = JavaHttpClient()
 
-    private val handlers = mutableListOf<(HttpMessage) -> HttpMessage?>()
+    /** Each answers a message of its action with the whole HTTP response, and any other with null. */
+    private val handlers = mutableListOf<(HttpMessage) -> Response?>()
 
     init {
         val route = settings.route bindContract Method.POST to ::routeHandler
@@ -86,7 +87,6 @@ class OcppSoapClientTransport private constructor(
             payload = payload
         )
         handlers.firstNotNullOfOrNull { it(message) }
-            ?.let { Response(Status.OK).body(it.payload) }
             ?: Response(Status.NOT_FOUND).also {
                 // the payload may hold an id tag or a credential: metadata only
                 logger.warn(
@@ -189,10 +189,15 @@ class OcppSoapClientTransport private constructor(
                             to = message.to
                         )
                     )
-                    HttpMessage(msg.ocppId, action, payload)
-                } catch (e: Exception) {
-                    errorListener?.notifySafely(errorEvent(failureCategory, msg.action, messageId, e))
+                    Response(Status.OK).body(payload)
+                } catch (e: VirtualMachineError) {
+                    // out of memory or stack: nothing to answer with, and its message quotes no payload
                     throw e
+                } catch (t: Throwable) {
+                    // Throwable, as on the server: rethrown, an Error reaches Undertow, which logs its message
+                    logHandlingFailure(logger, msg, messageId, t)
+                    errorListener?.notifySafely(errorEvent(failureCategory, msg.action, messageId, t))
+                    Response(Status.INTERNAL_SERVER_ERROR)
                 }
             } else {
                 null
