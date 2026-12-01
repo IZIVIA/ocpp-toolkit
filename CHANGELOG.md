@@ -50,6 +50,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
 - `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
 - `ocpp-wamp`: a failed inbound CALL on `OcppWampServer` is answered with one `InternalError` `CALLERROR` instead of leaving the station waiting (#175)
 - `ocpp-transport-websocket`: when a call handler of `WebsocketServer` or `WebsocketClient` fails, the `CALLERROR` sent back carries the fixed description `Internal error` and an empty `{}` details object, as OCPP-J requires; the exception message is no longer sent to the peer. A toolkit caller receiving such a `CALLERROR` gets an `OcppCallErrorException` whose payload is `{}`. `OcppCallErrorPayload` is deprecated (#174)
