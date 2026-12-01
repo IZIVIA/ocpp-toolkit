@@ -55,6 +55,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-transport-soap`, `ocpp-soap`: a SOAP call whose envelope does not parse to the expected request, or whose handler fails, is answered with an HTTP 500 without a body, instead of a stack trace quoting the envelope, and logged at ERROR with metadata and the redacted throwable; a handler failing with an `Error` no longer reaches Undertow, which logged its message. The client side reports such an `Error` to its `OcppErrorListener` too. The exceptions of `parseRequestFromSoap` and `parseResponseFromSoap` give the expected class and the message length instead of the whole envelope (#183)
 - `ocpp-transport-soap`: the SOAP server refuses a request whose `chargeBoxIdentity` differs from the URL id that `accept` approved, ignoring case, or lacks it: the handler is not called, the station gets an HTTP 400 with the SOAP fault `IdentityMismatch` (OCPP-S 1.6 §4), and an `OcppErrorListener` receives a `PROTOCOL_ERROR` naming the URL id. A station accepted under one id could act under another (#131)
 - `ocpp-transport-websocket`: `WebsocketServer` evaluates a station's `acceptConnection` once per handshake instead of once per action (#178)
 - `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
