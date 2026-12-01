@@ -11,7 +11,9 @@ permissions:
 jobs:
     build:
 
-        concurrency: ocpp-publish
+        concurrency:
+            group: ocpp-publish
+            queue: max
 
         runs-on: ubuntu-latest
 
@@ -24,6 +26,8 @@ jobs:
 
             -   name: Checkout IZIVIA OCPP toolkit library code from GH
                 uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+                with:
+                    persist-credentials: false
 
             -   name: Set up Gradle
                 uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
