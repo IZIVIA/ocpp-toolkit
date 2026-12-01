@@ -1,5 +1,6 @@
 package com.izivia.ocpp.websocket.test
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -12,19 +13,26 @@ import strikt.assertions.contains
 private const val FRAMES = "com.izivia.ocpp.wamp.frames"
 
 /**
- * The log events of the toolkit's regular loggers emitted while [block] ran, read from an appender on the root logger:
- * the raw frames logger is left out.
+ * The log events every logger emitted while [block] ran, the third-party ones included, read from an appender on the
+ * root logger: the root and `com.izivia` are set to TRACE, the raw frames logger off, and the levels are restored
+ * afterwards.
  */
-internal fun withToolkitLogs(block: () -> Unit): List<ILoggingEvent> {
+internal fun withLogs(block: () -> Unit): List<ILoggingEvent> {
     val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
+    val izivia = LoggerFactory.getLogger("com.izivia") as Logger
+    val frames = LoggerFactory.getLogger(FRAMES) as Logger
+    val previous = listOf(root, izivia, frames).associateWith { it.level }
     val appender = ListAppender<ILoggingEvent>().apply { start() }
+    root.level = Level.TRACE
+    izivia.level = Level.TRACE
+    frames.level = Level.OFF
     root.addAppender(appender)
     try {
         block()
         return synchronized(appender) { appender.list.toList() }
-            .filter { it.loggerName.startsWith("com.izivia") && it.loggerName != FRAMES }
     } finally {
         root.detachAppender(appender)
+        previous.forEach { (logger, level) -> logger.level = level }
         appender.stop()
     }
 }

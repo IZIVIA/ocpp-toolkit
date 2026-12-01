@@ -64,7 +64,7 @@ class WebsocketClientCallErrorTest {
 
     @Test
     fun `should log a throwing handler with the message id of the call escaped`() {
-        val logs = withToolkitLogs {
+        val logs = withLogs {
             withThrowingClient { transport ->
                 transport.server.sendBlocking(OCPP_ID, WampMessage.Call("msg-1\r\nFORGED", "ClearCache", "{}"))
             }
@@ -78,7 +78,7 @@ class WebsocketClientCallErrorTest {
 
     @Test
     fun `should log a throwing handler with its class and stack trace but without its message`() {
-        val logs = withToolkitLogs {
+        val logs = withLogs {
             withThrowingClient { transport ->
                 transport.server.sendBlocking(OCPP_ID, WampMessage.Call("msg-1", "ClearCache", "{}"))
             }
