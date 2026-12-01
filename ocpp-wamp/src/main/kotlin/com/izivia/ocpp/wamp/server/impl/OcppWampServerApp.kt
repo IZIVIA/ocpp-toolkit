@@ -10,6 +10,7 @@ import com.izivia.ocpp.utils.notifySafely
 import com.izivia.ocpp.wamp.core.FrameLog
 import com.izivia.ocpp.wamp.core.WampCallManager
 import com.izivia.ocpp.utils.escapedForLog
+import com.izivia.ocpp.utils.hasForbiddenIdentityCharacter
 import com.izivia.ocpp.wamp.core.logRef
 import com.izivia.ocpp.utils.redactedForLog
 import com.izivia.ocpp.wamp.messages.WampMessage
@@ -73,6 +74,11 @@ class OcppWampServerApp internal constructor(
             ?: throw IllegalArgumentException(
                 "malformed request - no chargingStationOcppId - ${request.uri.path.escapedForLog(MAX_LOGGED_PATH)}"
             )
+        // refused before the handlers are looked up, as UndertowOcppWampServer does
+        require(!ocppId.hasForbiddenIdentityCharacter()) {
+            "malformed request - forbidden character in chargingStationOcppId - " +
+                request.uri.path.escapedForLog(MAX_LOGGED_PATH)
+        }
         // admission decides on the lowercased id, as UndertowOcppWampServer does
         HandshakeAdmission(ocppId, handlers(ocppId.lowercase()))
     } })

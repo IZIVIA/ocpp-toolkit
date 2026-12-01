@@ -5,6 +5,7 @@ import com.izivia.ocpp.OcppVersion
 import com.izivia.ocpp.utils.MessageErrorCode
 import com.izivia.ocpp.utils.OcppErrorListener
 import com.izivia.ocpp.utils.escapedForLog
+import com.izivia.ocpp.utils.hasForbiddenIdentityCharacter
 import com.izivia.ocpp.wamp.messages.WampMessage
 import com.izivia.ocpp.wamp.messages.WampMessageMeta
 import com.izivia.ocpp.wamp.server.ConnectionAuthorizer
@@ -66,6 +67,11 @@ class UndertowOcppWampServer(
 
     private fun admit(exch: HttpServerExchange): WebSocketUpgradeDecision? {
         val ocppId = ocppWsEndpoint.extractChargingStationOcppId(exch.requestURI) ?: return null
+        // no OCPP identity holds a control character or a line separator: refused before any callback sees it
+        if (ocppId.hasForbiddenIdentityCharacter()) {
+            logger.info("[${ocppId.escapedForLog()}] connection refused - forbidden character in the station id")
+            return NOT_FOUND
+        }
         // the id is case-insensitive: admission decides on the lowercased id, the one the connections are registered
         // by, while the connection keeps the id as sent
         val canonicalId = ocppId.lowercase()
@@ -77,7 +83,7 @@ class UndertowOcppWampServer(
         val acceptingHandlers = handlers.filter { h -> h.accept(canonicalId) }
         if (acceptingHandlers.isEmpty()) {
             logger.info("[${ocppId.escapedForLog()}] connection refused - no handler accepts it")
-            return WebSocketUpgradeDecision.Refuse(Status.NOT_FOUND)
+            return NOT_FOUND
         }
         exch.putAttachment(admissionKey, HandshakeAdmission(ocppId, acceptingHandlers))
         return WebSocketUpgradeDecision.Accept
@@ -137,6 +143,8 @@ class UndertowOcppWampServer(
 
     companion object {
         private val logger = LoggerFactory.getLogger(UndertowOcppWampServer::class.java)
+
+        private val NOT_FOUND = WebSocketUpgradeDecision.Refuse(Status.NOT_FOUND)
 
         private val UNAUTHORIZED = WebSocketUpgradeDecision.Refuse(
             Status.UNAUTHORIZED,
