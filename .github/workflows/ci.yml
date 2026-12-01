@@ -36,5 +36,8 @@ jobs:
             -   name: Test the CHANGELOG section extraction
                 run: sh scripts/test-changelog-section.sh
 
+            -   name: Test the GitHub release backfill
+                run: sh scripts/test-backfill-releases.sh
+
             -   name: Build OCPP toolkit with Gradle
                 run: ./gradlew build

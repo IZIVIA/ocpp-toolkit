@@ -773,3 +773,8 @@ When a release run fails:
 - If the check fails, nothing was published: add the section, then delete and push the tag again.
 - If only the `release` job fails, "Re-run failed jobs" retries it without publishing again.
 - Release notes can be corrected afterwards with `gh release edit <tag> --notes-file <file>`.
+
+Releases published before this workflow existed are backfilled from `CHANGELOG.md` with
+`GH_REPO=IZIVIA/ocpp-toolkit sh scripts/backfill-releases.sh`, which prints what it would do,
+then the same command with `--apply`. Missing releases are created without taking "Latest",
+empty or generated notes are replaced, and hand-written ones are kept.
