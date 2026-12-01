@@ -487,6 +487,7 @@ request. A `SecurityProfileAuthorizer` checks it before the handshake, against t
 
 ```kotlin
 import com.izivia.ocpp.CSOcppId
+import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.wamp.server.OcppWampServer
 import com.izivia.ocpp.wamp.server.security.Enforcement
 import com.izivia.ocpp.wamp.server.security.SecurityProfileAuthorizer
@@ -514,8 +515,9 @@ val authorizer = SecurityProfileAuthorizer(
         when (failure.enforcement) {
             // admitted anyway: the station still has to be configured before it is switched to BLOCK
             Enforcement.REPORT -> stillFailing += failure.ocppId
-            // refused with a 401
-            Enforcement.BLOCK -> logger.warn("[{}] connection refused: {}", failure.ocppId, failure.reason)
+            // refused with a 401; the id comes from the station: escaped, it cannot forge a log line
+            Enforcement.BLOCK ->
+                logger.warn("[{}] connection refused: {}", failure.ocppId.escapedForLog(), failure.reason)
         }
     },
 )
