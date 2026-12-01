@@ -468,8 +468,8 @@ code, mean two evaluations. Hoist a single instance to evaluate it once.
 The charging station id is case-insensitive: OCPP 2.0.1 and 2.1 type it as an `identifierString` (OCPP-J Part 4
 §3.1.1), which Part 2 §2.1.4 defines as "a case-insensitive dataType". On WebSocket, everything that decides the
 admission receives one canonical form of it, the lowercased id (`String.lowercase()`), the one the server registers
-the connections by: `OcppWampServerHandler.accept`, `fn` at the handshake, `ConnectionRequest.ocppId` for a
-`ConnectionAuthorizer`, `securityOf` and `AuthenticationFailure.ocppId` (see
+the connections by: `OcppWampServerHandler.accept`, `fn` at the handshake and when a call is sent to a station,
+`ConnectionRequest.ocppId` for a `ConnectionAuthorizer`, `securityOf` and `AuthenticationFailure.ocppId` (see
 [Charging station authentication](#charging-station-authentication)). A station connecting as `CS01` or `cs01` is one
 station: the newly admitted connection replaces the other, and `sendBlocking("CS01")` reaches it. Key your stations
 by the lowercased id. The id as sent is kept everywhere else: in `WampMessageMeta.ocppId` and the `RequestMetadata`

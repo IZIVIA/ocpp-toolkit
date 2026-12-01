@@ -55,6 +55,21 @@ class ServerTransportSelectionTest {
     }
 
     @Test
+    fun `transportFor gives accept the lowercased charging station id`() {
+        val websocketConfig = ChargingStationConfig(acceptConnection = true, soapUrl = null)
+        val configs = mapOf("cs01" to soapConfig, "cs02" to websocketConfig)
+        val accepted = mutableListOf<String>()
+
+        val transport = listOf(websocketOnly, soapOnly).transportFor("CS01") {
+            accepted += it
+            configs[it] ?: websocketConfig
+        }
+
+        expectThat(transport).isSameInstanceAs(soapOnly)
+        expectThat(accepted).containsExactly("cs01")
+    }
+
+    @Test
     fun `transportFor fails when no transport can reach the charging station`() {
         expectThrows<IllegalStateException> {
             listOf(websocketOnly).transportFor("cs-1") { soapConfig }
