@@ -16,6 +16,7 @@ import org.http4k.client.JavaHttpClient
 import org.http4k.core.Method
 import org.http4k.core.Request
 import org.http4k.core.Response
+import org.http4k.core.Status.Companion.BAD_REQUEST
 import org.http4k.core.Status.Companion.INTERNAL_SERVER_ERROR
 import org.http4k.core.Status.Companion.NOT_FOUND
 import org.http4k.core.Status.Companion.OK
@@ -61,7 +62,8 @@ class OcppSoapServerErrorListenerTest {
 
     @Test
     fun `should report the charging station the handler received`() {
-        val run = exchange(onHeartbeat = { throw handlerFailure }, urlOcppId = "ANOTHER")
+        // the url and the envelope may differ by case only: the event names the envelope id, as the handler got it
+        val run = exchange(onHeartbeat = { throw handlerFailure }, urlOcppId = OCPP_ID.lowercase())
 
         expectThat(run.events).single().get { ocppId }.isEqualTo(OCPP_ID)
     }
@@ -139,7 +141,8 @@ class OcppSoapServerErrorListenerTest {
             Triple("Unknown", HEARTBEAT_ENVELOPE) { heartbeatResp },
             Triple("Heartbeat", "not a soap envelope") { heartbeatResp },
             Triple("Heartbeat", HEARTBEAT_ENVELOPE) { throw handlerFailure },
-            Triple("Heartbeat", HEARTBEAT_ENVELOPE) { Unserializable() }
+            Triple("Heartbeat", HEARTBEAT_ENVELOPE) { Unserializable() },
+            Triple("Heartbeat", MISMATCHED_ENVELOPE) { heartbeatResp }
         )
 
         failures.forEach { (action, body, onHeartbeat) ->
@@ -153,7 +156,11 @@ class OcppSoapServerErrorListenerTest {
             ).response
 
             expectThat(withoutListener.status.code).isEqualTo(
-                if (action == "Unknown") NOT_FOUND.code else INTERNAL_SERVER_ERROR.code
+                when {
+                    action == "Unknown" -> NOT_FOUND.code
+                    body == MISMATCHED_ENVELOPE -> BAD_REQUEST.code
+                    else -> INTERNAL_SERVER_ERROR.code
+                }
             )
             expectThat(recording.status).isEqualTo(withoutListener.status)
             expectThat(throwing.status).isEqualTo(withoutListener.status)
@@ -182,6 +189,8 @@ class OcppSoapServerErrorListenerTest {
             path = "/ocpp/soap/",
             ocppSoapParser = Ocpp16SoapParser(),
             ocppVersion = OcppVersion.OCPP_1_6,
+            // a fixed id, so that two answers to the same request have the same body
+            newMessageId = { "b0a3ab4e-7c4c-4d1e-9a4f-0c8f1a6f2d10" },
             errorListener = listener
         )
         transport.receiveMessage(
@@ -229,5 +238,8 @@ class OcppSoapServerErrorListenerTest {
                 </S:Body>
             </S:Envelope>
             """.trimIndent()
+
+        /** A Heartbeat whose envelope identity is not the url one. */
+        val MISMATCHED_ENVELOPE = HEARTBEAT_ENVELOPE.replace(">$OCPP_ID<", ">ANOTHER<")
     }
 }
