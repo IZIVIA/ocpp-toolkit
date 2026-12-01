@@ -6,7 +6,6 @@ import com.izivia.ocpp.json12.Ocpp12JsonParser
 import com.izivia.ocpp.json15.Ocpp15JsonParser
 import com.izivia.ocpp.json16.Ocpp16JsonParser
 import com.izivia.ocpp.json20.Ocpp20JsonParser
-import com.izivia.ocpp.transport.OcppCallErrorPayload
 import com.izivia.ocpp.utils.MessageErrorCode
 import com.izivia.ocpp.utils.OcppErrorCategory
 import com.izivia.ocpp.utils.OcppErrorEvent
@@ -26,7 +25,19 @@ internal fun getJsonMapper(ocppVersion: OcppVersion) = when (ocppVersion) {
     OcppVersion.OCPP_2_0 -> Ocpp20JsonParser()
 }
 
-internal fun OcppCallErrorPayload.toJson(parser: OcppJsonParser) = parser.mapPayloadToString(this.exception)
+/** Description of the CALLERROR answering a call whose handling failed: fixed, so it never quotes the failure. */
+internal const val INTERNAL_ERROR_DESCRIPTION = "Internal error"
+
+/**
+ * The CALLERROR answering the call [msgId] whose handling failed. OCPP-J 1.6 and 2.0.1 §4.2.3: "If there are no
+ * error details you MUST fill in an empty object {}". The failure itself is never sent to the peer.
+ */
+internal fun internalErrorFor(msgId: String) = WampMessage.CallError(
+    msgId = msgId,
+    errorCode = MessageErrorCode.INTERNAL_ERROR,
+    errorDescription = INTERNAL_ERROR_DESCRIPTION,
+    payload = "{}"
+)
 
 /**
  * Answers the incoming [msg] with what [handle] returns, or with a CALLERROR reported to [errorListener] when its
@@ -56,7 +67,8 @@ internal fun <T : Any> answerCall(
         failureCategory = OcppErrorCategory.PROTOCOL_ERROR
         WampMessage.CallResult(msg.msgId, parser.mapPayloadToString(response))
     } catch (e: Exception) { // TODO Better mapping of exceptions https://izivia.atlassian.net/browse/IDEV-497
-        logger.error(e.message)
+        // the exception message may quote the payload: only its class is logged
+        logger.error("${e.javaClass.name} while handling ${msg.action} [msgId=${msg.msgId}]")
         errorListener?.notifySafely(
             OcppErrorEvent(
                 failureCategory,
@@ -68,11 +80,6 @@ internal fun <T : Any> answerCall(
                 e
             )
         )
-        WampMessage.CallError(
-            msgId = msg.msgId,
-            errorCode = MessageErrorCode.INTERNAL_ERROR,
-            errorDescription = "",
-            payload = OcppCallErrorPayload(e.message).toJson(parser)
-        )
+        internalErrorFor(msg.msgId)
     }
 }
