@@ -80,6 +80,8 @@ sealed interface StationSecurity {
 
 /**
  * A charging station whose credentials failed the check. It carries no credentials.
+ *
+ * [ocppId] is the lowercased id, as [com.izivia.ocpp.wamp.server.ConnectionRequest.ocppId].
  */
 class AuthenticationFailure(val ocppId: CSOcppId, val reason: Reason, val enforcement: Enforcement) {
     enum class Reason { UNKNOWN_STATION, MISSING_CREDENTIALS, MALFORMED_CREDENTIALS, USERNAME_MISMATCH, WRONG_PASSWORD }

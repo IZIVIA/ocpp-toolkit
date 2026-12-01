@@ -55,7 +55,8 @@ sealed interface WebSocketUpgradeDecision {
  * Decides from its upgrade request whether a charging station may connect, for instance by checking the
  * HTTP Basic authentication of OCPP security profiles 1 and 2.
  *
- * It runs before any [OcppWampServerHandler.accept]. By default ([AdmissionExecution.Inline]) it runs on the
+ * It runs before any [OcppWampServerHandler.accept], and receives the same lowercased id ([ConnectionRequest.ocppId]).
+ * By default ([AdmissionExecution.Inline]) it runs on the
  * WebSocket IO thread, so it must not block; with [AdmissionExecution.Dispatched] it runs off the IO thread, within
  * a bounded number of concurrent admissions and a timeout.
  * A station it refuses, or for which it throws, gets an HTTP 401 and is never registered nor notified.
@@ -75,6 +76,11 @@ fun interface ConnectionAuthorizer {
  * client certificate of security profile 3, without breaking the existing authorizers.
  */
 class ConnectionRequest(
+    /**
+     * The station id, lowercased ([String.lowercase]) whatever the case the station sent: the id is case-insensitive
+     * (OCPP 2.0.1 Part 4 §3.1.1 types it as an identifierString, "a case-insensitive dataType" per Part 2 §2.1.4),
+     * and the server registers the connections by this form. Messages and connection events carry the id as sent.
+     */
     val ocppId: CSOcppId,
     /** As they were received. They carry credentials, so they are never logged, nor shown by [toString]. */
     val headers: WampMessageMetaHeaders,
@@ -176,6 +182,10 @@ interface OcppWampServerHandler {
      * check for ocpp id existence
      *
      * this is used by server to accept connection for a given ocpp id.
+     *
+     * [ocppId] is lowercased ([String.lowercase]) whatever the case the station sent, as for the
+     * [ConnectionAuthorizer]: the id is case-insensitive, and a station connecting as `CS01` or `cs01` is one station.
+     * [WampMessageMeta.ocppId] keeps the id as sent.
      *
      * It runs for every upgrade request, before the handshake: on the WebSocket IO thread with
      * [AdmissionExecution.Inline] (the default), where it must be fast (no blocking database or network call), and off
