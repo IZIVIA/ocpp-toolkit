@@ -17,6 +17,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Added
 
+- `ocpp-wamp`, `toolkit`: an opt-in, bounded WebSocket admission off the I/O thread, for slow authorizers and `accept` callbacks: `AdmissionExecution.Dispatched` on `CSMSSettings.admission`, `CSMS`, `OcppWampServer.asServer` and `Undertow`. The default, `AdmissionExecution.Inline`, keeps the admission on the I/O thread (#179)
 - `utils`: `redactedForLog()` and `escapedForLog()`, the helpers the toolkit's own logs use; `redactedForLog()` gives a copy of a throwable, such as the cause an `OcppErrorListener` receives, without any message (#176)
 - `ocpp-wamp`: `EventsListeners` gains `onWsPingHandler` and `onWsPongHandler`, which receive a `WsControlFrameEvent` (charging station id, WebSocket connection id, upgrade headers, reception time) for the station's current connection. A frame is always reported before the reconnection or close event that ends its connection (#124)
 - `ocpp-transport`: `ServerTransport.shutdown()` (no-op by default) for a graceful shutdown. `WebsocketServer` delegates it to `OcppWampServer.shutdown()`, which now also waits, up to `timeoutInMs`, for inbound calls still in flight (#122)
