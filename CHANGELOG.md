@@ -31,6 +31,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Changed
 
+- **BREAKING:** `ocpp-wamp`: an `OcppWampServer` connection always uses the handlers that accepted its own handshake. A `WsFilter` in front of the WebSocket handler must call it synchronously: a handler called later or on another thread finds no admission, and its connection is closed with 1011 and registers nothing. Earlier versions accepted such a filter (#178)
 - **BREAKING:** `generic-api`: `CSApi` gains an abstract `getDiagnostics(meta, GetDiagnosticsReq)` with its own `GetDiagnosticsReq` / `GetDiagnosticsResp`. This is a source and binary break: add the method to every `CSApi` implementation and recompile, otherwise the first `GetDiagnostics` a station receives throws `AbstractMethodError`. On OCPP 1.2, 1.5 and 1.6, `GetDiagnostics` now reaches `getDiagnostics` instead of `getLog` (which no longer receives it with `requestId = 1` and `logType = DiagnosticsLog`): move any diagnostics-upload code from `getLog` to `getDiagnostics`. `getLog` is now only used on OCPP 2.0.1 and on 1.6 with the security whitepaper enabled (#113)
 - **BREAKING:** `toolkit`, `transport-soap`: `Settings.clientPath` / `clientPort` and the matching parameters of `ocpp12ConnectionToCSMS`, `ocpp15ConnectionToCSMS`, `ocpp16ConnectionToCSMS` and `ocpp20ConnectionToCSMS` are replaced by `soapClient: SoapClientSettings?`. `SoapClientSettings(path, port)` becomes `SoapClientSettings(port, host, path = "", scheme = "http", advertisedPort = null, advertisedUrl = null)`, and `host` is mandatory. Migrate `Settings(…, clientPath = "/cp", clientPort = 8081)` to `Settings(…, soapClient = SoapClientSettings(port = 8081, path = "/cp", host = "192.168.0.3"))`. A SOAP connection without `soapClient` now fails with an `IllegalArgumentException` instead of a `NullPointerException` (#114)
 - **BREAKING:** `ocpp-json`: the `OcppJsonValidator(specVersion)` constructor no longer compiles. Pass the schema folder as `OcppJsonValidator(SpecVersion.VersionFlag.V4, OcppSchemaFolder.OCPP_1_6)`. The bundled parsers are already updated, so only code that instantiates the validator directly is affected. A schema missing from the classpath now yields a call error carrying `ErrorDetail(code="schema", …)` instead of a bare internal error (#112)
@@ -47,6 +48,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-transport-websocket`: `WebsocketServer` evaluates a station's `acceptConnection` once per handshake instead of once per action (#178)
 - `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
 - `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
 - `ocpp-wamp`: a failed inbound CALL on `OcppWampServer` is answered with one `InternalError` `CALLERROR` instead of leaving the station waiting (#175)
