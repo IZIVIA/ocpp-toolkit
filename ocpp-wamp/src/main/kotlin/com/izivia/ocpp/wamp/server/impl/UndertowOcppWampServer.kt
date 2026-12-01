@@ -169,7 +169,8 @@ fun main() {
                     WampMessage.CallResult(msg.msgId, """{"currentTime":"${Clock.System.now()}"}""")
 
                 else -> {
-                    println("unhandled action for message: ${msg.toJson()}")
+                    // the action and the length only: the frame may carry the station's secrets
+                    println("unhandled action ${msg.action?.escapedForLog()} - ${msg.toJson().length} characters")
                     WampMessage.CallError(
                         msg.msgId,
                         MessageErrorCode.NOT_SUPPORTED,
