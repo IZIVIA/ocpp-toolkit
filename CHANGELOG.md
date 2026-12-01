@@ -49,6 +49,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-wamp`: a failed inbound CALL on `OcppWampServer` is answered with one `InternalError` `CALLERROR` instead of leaving the station waiting (#175)
 - `ocpp-transport-websocket`: when a call handler of `WebsocketServer` or `WebsocketClient` fails, the `CALLERROR` sent back carries the fixed description `Internal error` and an empty `{}` details object, as OCPP-J requires; the exception message is no longer sent to the peer. A toolkit caller receiving such a `CALLERROR` gets an `OcppCallErrorException` whose payload is `{}`. `OcppCallErrorPayload` is deprecated (#174)
 - `ocpp-wamp`: the server answers a call with no matching action handler with a valid `[4,"<id>","InternalError","No action handler found",{}]` frame instead of invalid JSON, and no longer echoes the call payload (#127)
 - `ocpp-wamp`: `toJson()` escapes `action` and `errorDescription`, so an exception message used as a call error description can no longer produce an invalid frame; `parse(message.toJson())` returns an equal message (#127)
