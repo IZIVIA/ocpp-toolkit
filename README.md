@@ -484,8 +484,8 @@ types it as `identifierString`, "a case-insensitive dataType" (Part 2 §2.1.4). 
   `PROTOCOL_ERROR` naming the URL id;
 - the handler's `RequestMetadata.chargingStationId` is the `chargeBoxIdentity` as the station sent it.
 
-A URL id holding a control character or a Unicode line or paragraph separator, once percent-decoded, is answered with
-a 404 before `fn` is called: no OCPP identity holds one.
+A URL id holding a control character, a Unicode line or paragraph separator or a Unicode format character (such as
+U+202E), once percent-decoded, is answered with a 404 before `fn` is called: no OCPP identity holds one.
 
 ### Charging station authentication
 
