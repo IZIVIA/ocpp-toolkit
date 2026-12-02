@@ -226,7 +226,7 @@ inline fun <reified T> OcppSoapParser.parseRequestFromSoap(messageStr: String): 
     val request = parseAnyRequestFromSoap(messageStr)
     if (request.payload !is T) {
         throw IllegalArgumentException(
-            "The given request is not an instance of ${T::class.simpleName}. message = $messageStr"
+            "The given request is not an instance of ${T::class.simpleName} (message length=${messageStr.length})"
         )
     }
 
@@ -238,7 +238,7 @@ fun <T : Any> OcppSoapParser.parseRequestFromSoap(messageStr: String, clazz: KCl
     val request = parseAnyRequestFromSoap(messageStr)
     if (request.payload::class != clazz) {
         throw IllegalArgumentException(
-            "The given request is not an instance of ${clazz.simpleName}. message = $messageStr"
+            "The given request is not an instance of ${clazz.simpleName} (message length=${messageStr.length})"
         )
     }
 
@@ -250,7 +250,7 @@ inline fun <reified T> OcppSoapParser.parseResponseFromSoap(messageStr: String):
     val request = parseAnyResponseFromSoap(messageStr)
     if (request.payload !is T) {
         throw IllegalArgumentException(
-            "The given response is not an instance of ${T::class.simpleName}. message = $messageStr"
+            "The given response is not an instance of ${T::class.simpleName} (message length=${messageStr.length})"
         )
     }
 
@@ -262,7 +262,7 @@ fun <T : Any> OcppSoapParser.parseResponseFromSoap(messageStr: String, clazz: KC
     val request = parseAnyResponseFromSoap(messageStr)
     if (request.payload::class != clazz) {
         throw IllegalArgumentException(
-            "The given response is not an instance of ${clazz.simpleName}. message = $messageStr"
+            "The given response is not an instance of ${clazz.simpleName} (message length=${messageStr.length})"
         )
     }
 

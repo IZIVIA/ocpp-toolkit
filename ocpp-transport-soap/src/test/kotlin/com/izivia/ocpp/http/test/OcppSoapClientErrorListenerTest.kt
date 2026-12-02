@@ -79,6 +79,20 @@ class OcppSoapClientErrorListenerTest {
     }
 
     @Test
+    fun `should report a callback throwing an error as a handler error`() {
+        val error = AssertionError("callback error")
+
+        val run = exchange(onHeartbeat = { throw error })
+
+        expectThat(run.response.status).isEqualTo(INTERNAL_SERVER_ERROR)
+        expectThat(run.events).single().and {
+            get { category }.isEqualTo(OcppErrorCategory.HANDLER_ERROR)
+            get { messageId }.isEqualTo(MESSAGE_ID)
+            get { cause }.isSameInstanceAs(error)
+        }
+    }
+
+    @Test
     fun `should report a response that cannot be serialized as a protocol error`() {
         val run = exchange(onHeartbeat = { Unserializable() })
 

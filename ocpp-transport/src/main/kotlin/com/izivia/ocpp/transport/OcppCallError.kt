@@ -1,5 +1,12 @@
 package com.izivia.ocpp.transport
 
+/**
+ * A call the peer answered with an error.
+ *
+ * On the SOAP transport, [payload], which is also the message of this exception, is the body of the peer's HTTP
+ * response as received. It may quote the request, an id tag or a credential: do not log it, nor this exception's
+ * message, as is.
+ */
 data class OcppCallErrorException(
     val payload: String
 ) : Exception(payload)
