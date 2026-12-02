@@ -32,7 +32,9 @@ private typealias Route = (WampMessageMeta, WampMessage) -> WampMessage?
  * The acceptance of a charging station, the `accept` function given with each action received, is evaluated once
  * per distinct `accept` function instance per handshake: the actions registered with the same instance share one
  * evaluation, while two different instances, even with the same code, mean two evaluations. Hoist a single instance
- * to evaluate it once.
+ * to evaluate it once. At the handshake it receives the lowercased station id, as
+ * [com.izivia.ocpp.wamp.server.OcppWampServerHandler.accept] does, while the `RequestMetadata` of the calls carries
+ * the id as sent.
  *
  * @param timestampZoneFallback zone in which to read the timestamps without timezone sent by a charging station,
  * in its calls and in the results of the calls sent to it. Called at most once per message, and only when such a

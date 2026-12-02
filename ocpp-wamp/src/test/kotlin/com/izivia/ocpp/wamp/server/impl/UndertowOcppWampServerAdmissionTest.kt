@@ -82,8 +82,10 @@ class UndertowOcppWampServerAdmissionTest {
 
     @Test
     fun `should open overlapping handshakes of ids differing by case with their own handlers`() {
-        acceptedBy = { id -> if (id == "CS1") "H1" else "H2" }
+        // the handlers receive one lowercased id whatever the case sent: each handshake is accepted at its own moment
+        acceptedBy = { "H1" }
         val upper = admit("CS1")
+        acceptedBy = { "H2" }
         val lower = admit("cs1")
 
         val upperSocket = open(upper, "CS1")
@@ -176,7 +178,7 @@ class UndertowOcppWampServerAdmissionTest {
             setOf(OCPP_1_6),
             listeners = EventsListeners(onWsConnectHandler = { id, _ -> if (id == "CS1") opened.countDown() })
         )
-        acceptedBy = { id -> if (id == "CS1") "H1" else "H2" }
+        acceptedBy = { id -> if (id == "cs1") "H1" else "H2" }
         wamp.register(handler("H1"))
         wamp.register(handler("H2"))
         val server = wamp.asServer(port).start()

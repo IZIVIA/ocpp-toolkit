@@ -107,7 +107,7 @@ class WebsocketEndpointPathTest {
                     else -> error("no callback for $version")
                 }
             },
-            fn = { ChargingStationConfig(acceptConnection = it == "OK", soapUrl = null) }
+            fn = { ChargingStationConfig(acceptConnection = it == "ok", soapUrl = null) }
         )
 
     private fun handshakeStatus(path: String, version: WampOcppVersion): Int? =

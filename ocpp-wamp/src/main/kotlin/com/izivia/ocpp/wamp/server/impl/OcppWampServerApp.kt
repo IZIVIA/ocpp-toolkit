@@ -73,7 +73,8 @@ class OcppWampServerApp internal constructor(
             ?: throw IllegalArgumentException(
                 "malformed request - no chargingStationOcppId - ${request.uri.path.escapedForLog(MAX_LOGGED_PATH)}"
             )
-        HandshakeAdmission(ocppId, handlers(ocppId))
+        // admission decides on the lowercased id, as UndertowOcppWampServer does
+        HandshakeAdmission(ocppId, handlers(ocppId.lowercase()))
     } })
 
     companion object {

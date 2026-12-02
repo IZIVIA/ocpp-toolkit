@@ -66,12 +66,15 @@ class UndertowOcppWampServer(
 
     private fun admit(exch: HttpServerExchange): WebSocketUpgradeDecision? {
         val ocppId = ocppWsEndpoint.extractChargingStationOcppId(exch.requestURI) ?: return null
+        // the id is case-insensitive: admission decides on the lowercased id, the one the connections are registered
+        // by, while the connection keeps the id as sent
+        val canonicalId = ocppId.lowercase()
         // authorized first, so that an unknown station gets the 401 of bad credentials rather than a 404 telling
         // its id is unknown: how long the answer takes is up to the authorizer
-        if (!isAuthorized(ocppId, exch)) return UNAUTHORIZED
+        if (!isAuthorized(ocppId, canonicalId, exch)) return UNAUTHORIZED
 
         // search for the handlers accepting this ocpp charging station, carried by this handshake to its connection
-        val acceptingHandlers = handlers.filter { h -> h.accept(ocppId) }
+        val acceptingHandlers = handlers.filter { h -> h.accept(canonicalId) }
         if (acceptingHandlers.isEmpty()) {
             logger.info("[${ocppId.escapedForLog()}] connection refused - no handler accepts it")
             return WebSocketUpgradeDecision.Refuse(Status.NOT_FOUND)
@@ -96,10 +99,10 @@ class UndertowOcppWampServer(
     }
 
     // fails closed, and logs neither the headers nor the exception message, which may echo them
-    private fun isAuthorized(ocppId: CSOcppId, exch: HttpServerExchange): Boolean {
+    private fun isAuthorized(ocppId: CSOcppId, canonicalId: CSOcppId, exch: HttpServerExchange): Boolean {
         val headers = exch.requestHeaders.flatMap { hv -> hv.map { hv.headerName.toString() to it } }
         val authorized = try {
-            authorizer.authorize(ConnectionRequest(ocppId, headers))
+            authorizer.authorize(ConnectionRequest(canonicalId, headers))
         } catch (e: VirtualMachineError) {
             throw e
         } catch (e: Throwable) {
@@ -150,7 +153,7 @@ fun main() {
     val transport = UndertowOcppWampServer(setOf(OcppVersion.OCPP_1_6))
     val server = transport.asServer(5000)
     transport.register(object : OcppWampServerHandler {
-        override fun accept(ocppId: CSOcppId): Boolean = listOf("TEST1", "TEST2").contains(ocppId)
+        override fun accept(ocppId: CSOcppId): Boolean = listOf("test1", "test2").contains(ocppId)
 
         override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? =
             when (msg.action?.lowercase()) {

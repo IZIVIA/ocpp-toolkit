@@ -29,7 +29,9 @@ interface ServerTransport {
      *
      * The default implementation does nothing, for transports with no pending call to drain.
      */
-    fun shutdown() {}
+    fun shutdown() {
+        // nothing to drain by default: a transport holding pending calls overrides it
+    }
 
 }
 
@@ -52,11 +54,21 @@ inline fun <T, reified P : Any> ServerTransport.execute(
     )
 }
 
+/**
+ * Returns the first transport able to send a message to the charging station [csOcppId].
+ *
+ * [accept] is called once, with the lowercased id (`String.lowercase()`): the charging station
+ * id is case-insensitive, and the lowercased id is the canonical form the WebSocket admission
+ * hands to the same `accept`, so a configuration keyed by it is found whatever the case of
+ * [csOcppId].
+ *
+ * @throws IllegalStateException when no transport can reach the charging station.
+ */
 fun Iterable<ServerTransport>.transportFor(
     csOcppId: String,
     accept: (String) -> ChargingStationConfig
 ): ServerTransport {
-    val config = accept(csOcppId)
+    val config = accept(csOcppId.lowercase())
     return firstOrNull { it.canSendToChargingStation(config) }
         ?: throw IllegalStateException("No transport to send a message to $csOcppId")
 }

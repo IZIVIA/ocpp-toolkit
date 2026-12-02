@@ -25,9 +25,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class WampConnectionAuthorizerTest {
     private val port = getFreePort()
+    // keyed by the lowercased id, the one the server passes whatever the case sent
     private val passwords = mapOf(
-        "CS1" to listOf("s3cr3t".toByteArray()),
-        "CS16" to AUTHORIZATION_KEY.let { listOf(it.hexToByteArray(), it.toByteArray()) },
+        "cs1" to listOf("s3cr3t".toByteArray()),
+        "cs16" to AUTHORIZATION_KEY.let { listOf(it.hexToByteArray(), it.toByteArray()) },
     )
     private val events = CopyOnWriteArrayList<String>()
     private val accepts = AtomicInteger()
@@ -52,7 +53,7 @@ class WampConnectionAuthorizerTest {
 
             expectThat(client.sendBlocking(WampMessage.Call("1", "Heartbeat", "{}")).payload)
                 .isEqualTo("""{"handled":true}""")
-            expectThat(seen.single().ocppId).isEqualTo("CS1")
+            expectThat(seen.single().ocppId).isEqualTo("cs1")
             expectThat(seen.single().headers).contains("Authorization" to basicAuthorization("CS1", "s3cr3t").second)
         } finally {
             client.close()
@@ -81,7 +82,6 @@ class WampConnectionAuthorizerTest {
     @Test
     fun `unknown station without credentials gets 401 rather than 404`() {
         val server = start(authorizer, accept = { it in passwords })
-
         try {
             expectThat(handshake("UNKNOWN").status).isEqualTo(401)
         } finally {
@@ -181,7 +181,7 @@ class WampConnectionAuthorizerTest {
         )
 
         val results = cases.mapValues { (_, headers) ->
-            runCatching { authorizer.authorize(ConnectionRequest("CS1", headers)) }
+            runCatching { authorizer.authorize(ConnectionRequest("cs1", headers)) }
                 .getOrElse { e -> e::class.simpleName }
         }
 
@@ -236,8 +236,8 @@ class WampConnectionAuthorizerTest {
         val password = credentials.copyOfRange(colon + 1, credentials.size)
         // looked up last, so that an unknown station goes through the same parsing as a known one
         val expected = passwords[request.ocppId].orEmpty()
-        // the username is the station id (A00.FR.204)
-        String(credentials, 0, colon, Charsets.UTF_8) == request.ocppId &&
+        // the username is the station id (A00.FR.204), which is case-insensitive
+        String(credentials, 0, colon, Charsets.UTF_8).equals(request.ocppId, ignoreCase = true) &&
             expected.any { MessageDigest.isEqual(password, it) }
     }
 

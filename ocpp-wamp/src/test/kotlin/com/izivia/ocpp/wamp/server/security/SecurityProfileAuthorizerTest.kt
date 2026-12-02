@@ -37,6 +37,7 @@ import strikt.assertions.isFalse
 import strikt.assertions.isTrue
 import strikt.assertions.succeeded
 import java.util.Base64
+import java.util.TreeMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -44,10 +45,11 @@ import java.util.concurrent.TimeUnit
 class SecurityProfileAuthorizerTest {
     private val failures = CopyOnWriteArrayList<AuthenticationFailure>()
 
-    private val stations = mutableMapOf<CSOcppId, StationSecurity>(
-        "CS201" to BasicAuthPassword(PASSWORD),
-        "CS16" to AuthorizationKey(AUTHORIZATION_KEY),
-    )
+    // case-insensitive, as the README advises: the server passes the lowercased id, these unit tests the id as written
+    private val stations = TreeMap<CSOcppId, StationSecurity>(String.CASE_INSENSITIVE_ORDER).apply {
+        put("CS201", BasicAuthPassword(PASSWORD))
+        put("CS16", AuthorizationKey(AUTHORIZATION_KEY))
+    }
 
     private val authorizer = SecurityProfileAuthorizer(stations::get) { failures += it }
 
@@ -104,6 +106,21 @@ class SecurityProfileAuthorizerTest {
             "CS201",
             WRONG_PASSWORD
         )
+    }
+
+    @Test
+    fun `username differing from the station id only by case is accepted`() {
+        expect {
+            that(authorizer.authorize(request("cs201", basicAuthorization("CS201", PASSWORD)))).isTrue()
+            that(authorizer.authorize(request("CS201", basicAuthorization("cs201", PASSWORD)))).isTrue()
+            that(failures).isEmpty()
+        }
+    }
+
+    @Test
+    fun `username matching the station id only by uppercase folding is refused, as the canonical id is the lowercase one`() {
+        // 'ſ' (U+017F) uppercases to 'S', but its lowercase is itself: "cſ201" is not the station "cs201"
+        expectRefused(request("CS201", basicAuthorization("Cſ201", PASSWORD)), "CS201", USERNAME_MISMATCH)
     }
 
     @Test
@@ -294,7 +311,7 @@ class SecurityProfileAuthorizerTest {
                     .isEqualTo(Handshake(401, """Basic realm="OCPP""""))
                 that(handshake(port, "CS16", basicAuthorization("CS16", AUTHORIZATION_KEY.hexToByteArray())).status)
                     .isEqualTo(101)
-                that(failures.map { it.describe() }).contains("CS16 WRONG_PASSWORD BLOCK")
+                that(failures.map { it.describe() }).contains("cs16 WRONG_PASSWORD BLOCK")
             }
         }
     }
@@ -315,7 +332,7 @@ class SecurityProfileAuthorizerTest {
 
             expect {
                 that(handshake.status).isEqualTo(101)
-                that(failures.map { it.describe() }).isEqualTo(listOf("MIGRATING WRONG_PASSWORD REPORT"))
+                that(failures.map { it.describe() }).isEqualTo(listOf("migrating WRONG_PASSWORD REPORT"))
                 that(events.toList()).isEqualTo(listOf("connect MIGRATING"))
             }
         }

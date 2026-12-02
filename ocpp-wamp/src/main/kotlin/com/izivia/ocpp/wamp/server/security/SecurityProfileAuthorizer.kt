@@ -17,18 +17,15 @@ import java.util.Base64
  * `/ocppj/RDAM%20123` sends the username `RDAM 123`. An id holding a `:` cannot authenticate, since the username
  * ends at the first `:` (RFC 7617), which is why OCPP-J 2.0.1 keeps it out of the identity.
  *
- * The id is passed as sent, while the server registers the connections and serializes the stations by the
- * lowercased id: ids differing only by case are one station there, and a newly admitted connection replaces the
- * one of the same station. `securityOf`, like the handlers' `accept`, must therefore apply the same case rule, or a
- * station holding other credentials can connect as `cs01` and take the slot of `CS01`, replacing its connection:
- * give the same answer for every case of an id, or refuse ids that differ from a known one only by case. For ASCII
- * ids, `String.CASE_INSENSITIVE_ORDER` agrees with that lowercasing: keep the secrets in a
- * `TreeMap(String.CASE_INSENSITIVE_ORDER)` for `securityOf`, and the accepted ids in a
- * `TreeSet(String.CASE_INSENSITIVE_ORDER)` for `accept`.
+ * The station id is case-insensitive: OCPP 2.0.1 types it as an identifierString (Part 4 §3.1.1), "a
+ * case-insensitive dataType" (Part 2 §2.1.4). The server passes the lowercased id ([String.lowercase]), the one it
+ * registers the connections by, so `securityOf` receives `cs01` whether the station connects as `CS01` or `cs01`:
+ * key the secrets by the lowercased id. The username is compared with the id ignoring case.
  *
  * How the password is compared depends on the type of the [StationSecurity], never on the negotiated OCPP version.
  *
- * @param securityOf the security expected for a station, or `null` for an unknown station, which is refused.
+ * @param securityOf the security expected for a station, given its lowercased id, or `null` for an unknown
+ *   station, which is refused.
  *   If it throws, the exception propagates and the server refuses the station.
  * @param onFailure notified of each failed check, whether the station is refused ([Enforcement.BLOCK], unknown
  *   station) or admitted anyway ([Enforcement.REPORT]). If it throws, the decision is kept, be it an exception or
@@ -78,7 +75,9 @@ class SecurityProfileAuthorizer(
         // split as bytes: the username cannot hold a ':', but an OCPP 1.6 binary password can, and is not UTF-8
         val colon = credentials.indexOf(':'.code.toByte())
         if (colon < 0) return Credentials.Invalid(Reason.MALFORMED_CREDENTIALS)
-        if (String(credentials, 0, colon, Charsets.UTF_8) != request.ocppId) {
+        // the identity is case-insensitive (an identifierString, OCPP 2.0.1 Part 4 §3.1.1 and Part 2 §2.1.4),
+        // compared on the lowercase form the server keys stations by: equals(ignoreCase) also folds 'ſ' to 's'
+        if (String(credentials, 0, colon, Charsets.UTF_8).lowercase() != request.ocppId.lowercase()) {
             return Credentials.Invalid(Reason.USERNAME_MISMATCH)
         }
         return Credentials.Password(credentials.copyOfRange(colon + 1, credentials.size))
