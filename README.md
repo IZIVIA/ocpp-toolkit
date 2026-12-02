@@ -535,7 +535,7 @@ station that connects without having been reported passes its check, and its sec
   2.0.1 keeps it out of the identity.
 - The id is case-insensitive (see [Refusing a charging station](#refusing-a-charging-station)): `securityOf` receives
   the lowercased id, `cs01` for a station connecting as `CS01` or `cs01`, so key the secrets by the lowercased id, as
-  the map above does. The username is compared with the id ignoring case: `CS01` may send the username `cs01`.
+  the map above does. The username is compared with the id on that lowercased form: `CS01` may send the username `cs01`.
   `failure.ocppId` is the lowercased id too.
 - `Enforcement.BLOCK`, the default, refuses a station whose check fails; `REPORT` admits it anyway, which helps while
   a fleet is being configured. An `Unsecured` station is admitted without any check, and nothing is notified.
