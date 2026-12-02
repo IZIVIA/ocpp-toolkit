@@ -41,22 +41,37 @@ private fun redact(original: Throwable, seen: MutableSet<Throwable>, depth: Int)
 /**
  * This string, to be put in a log line when its peer controls it (a station id, a message id, a close reason):
  * every ISO control character and U+2028/U+2029 is rendered as a `\uXXXX` escape, so that it cannot forge a log line,
- * and past [max] characters it is truncated, with a marker giving its original length.
+ * and so is every Unicode format character (category Cf, such as U+202E), so that it cannot disguise one; a format
+ * character outside the Basic Multilingual Plane is rendered as the escapes of its two UTF-16 units. Past [max]
+ * characters the string is truncated, with a marker giving its original length.
  */
 fun String.escapedForLog(max: Int = 64): String {
     var end = minOf(length, max)
     if (end in 1 until length && this[end - 1].isHighSurrogate()) end--
     val escaped = StringBuilder(end + 16)
-    for (i in 0 until end) {
-        val c = this[i]
-        if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029') {
-            escaped.append("\\u").append(String.format("%04x", c.code))
+    var i = 0
+    while (i < end) {
+        val codePoint = codePointAt(i)
+        val next = i + Character.charCount(codePoint)
+        if (isUnsafeForLog(codePoint)) {
+            for (j in i until next) escaped.append("\\u").append(String.format("%04x", this[j].code))
         } else {
-            escaped.append(c)
+            escaped.append(this, i, next)
         }
+        i = next
     }
     if (end < length) {
         escaped.append("...(").append(length).append(" chars)")
     }
     return escaped.toString()
 }
+
+/**
+ * Whether this code point can forge or disguise a log line: an ISO control character, U+2028/U+2029 or a Unicode
+ * format character (category Cf).
+ */
+internal fun isUnsafeForLog(codePoint: Int): Boolean =
+    Character.isISOControl(codePoint) ||
+        codePoint == 0x2028 ||
+        codePoint == 0x2029 ||
+        Character.getType(codePoint) == Character.FORMAT.toInt()
