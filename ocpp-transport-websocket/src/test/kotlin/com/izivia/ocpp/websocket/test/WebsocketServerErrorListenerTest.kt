@@ -163,7 +163,7 @@ class WebsocketServerErrorListenerTest {
     fun `should log a throwing callback with the message id of the call escaped`() {
         val forging = WampMessage.Call("msg-1\r\nFORGED", "Authorize", """{"idTag":"TAG"}""")
 
-        val logs = withToolkitLogs { exchange(forging, failing) }
+        val logs = withLogs { exchange(forging, failing) }
 
         expectThat(logs.map { it.formattedMessage }).any {
             contains("while handling Authorize [msgId=msg-1\\u000d\\u000aFORGED]")
@@ -176,7 +176,7 @@ class WebsocketServerErrorListenerTest {
         val sentinelFailure = IllegalStateException("handler failure for $SENTINEL")
 
         // without an error listener, the default, the log is the only place the stack trace of the failure can reach
-        val logs = withToolkitLogs { exchange(authorize, { throw sentinelFailure }, listener = null) }
+        val logs = withLogs { exchange(authorize, { throw sentinelFailure }, listener = null) }
 
         val failure = logs.single { it.formattedMessage.contains("while handling Authorize") }
         expectThat(failure) {

@@ -461,9 +461,24 @@ has a connection, and no connection listener is notified. By default, the check 
 every upgrade request, so `fn` and `accept` must be fast (see [Slow admission callbacks](#slow-admission-callbacks)
 otherwise) and must not throw: an exception fails the handshake with an HTTP 500.
 
+A station id holding a control character, a Unicode line or paragraph separator or a Unicode format character (such
+as U+202E), once percent-decoded, fails its handshake with an HTTP 404 before the authorizer, `accept` or `fn` is
+called: OCPP 2.0.1 types the identity as an `identifierString` (OCPP-J Part 4 §3.1.1), whose character set (Part 2
+§2.1.4) excludes them.
+
 With the `toolkit` module, the acceptance is evaluated once per distinct `fn` function instance per handshake: the
 actions registered with the same instance share one evaluation, while two different instances, even with the same
 code, mean two evaluations. Hoist a single instance to evaluate it once.
+
+The charging station id is case-insensitive: OCPP 2.0.1 and 2.1 type it as an `identifierString` (OCPP-J Part 4
+§3.1.1), which Part 2 §2.1.4 defines as "a case-insensitive dataType". On WebSocket, everything that decides the
+admission receives one canonical form of it, the lowercased id (`String.lowercase()`), the one the server registers
+the connections by: `OcppWampServerHandler.accept`, `fn` at the handshake and when a call is sent to a station,
+`ConnectionRequest.ocppId` for a `ConnectionAuthorizer`, `securityOf` and `AuthenticationFailure.ocppId` (see
+[Charging station authentication](#charging-station-authentication)). A station connecting as `CS01` or `cs01` is one
+station: the newly admitted connection replaces the other, and `sendBlocking("CS01")` reaches it. Key your stations
+by the lowercased id. The id as sent is kept everywhere else: in `WampMessageMeta.ocppId` and the `RequestMetadata`
+of the calls, in the connection events and in the logs.
 
 Earlier versions completed the handshake of a refused station, then answered each of its calls, BootNotification
 included, with a CALLERROR `InternalError` "No action handler found". Such a station now gets a 404 instead. To keep a
@@ -477,21 +492,23 @@ request. A `SecurityProfileAuthorizer` checks it before the handshake, against t
 
 ```kotlin
 import com.izivia.ocpp.CSOcppId
+import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.wamp.server.OcppWampServer
 import com.izivia.ocpp.wamp.server.security.Enforcement
 import com.izivia.ocpp.wamp.server.security.SecurityProfileAuthorizer
 import com.izivia.ocpp.wamp.server.security.StationSecurity
 import java.util.concurrent.ConcurrentHashMap
 
+// keyed by the lowercased id, the one securityOf receives: "cs201" for a station connecting as CS201
 val stations: Map<CSOcppId, StationSecurity> = mapOf(
     // OCPP 2.0.1: the BasicAuthPassword
-    "CS201" to StationSecurity.BasicAuthPassword("passwordString-of-CS201"),
+    "cs201" to StationSecurity.BasicAuthPassword("passwordString-of-CS201"),
     // OCPP 1.6: the AuthorizationKey, in hexadecimal
-    "CS16" to StationSecurity.AuthorizationKey("0123456789abcdef0123456789abcdef"),
+    "cs16" to StationSecurity.AuthorizationKey("0123456789abcdef0123456789abcdef"),
     // being migrated: a failed check is reported, but the station is still admitted
-    "CS16-MIGRATING" to StationSecurity.AuthorizationKey("fedcba9876543210fedcba9876543210", Enforcement.REPORT),
+    "cs16-migrating" to StationSecurity.AuthorizationKey("fedcba9876543210fedcba9876543210", Enforcement.REPORT),
     // legacy station without credentials: nothing is checked
-    "CS-LEGACY" to StationSecurity.Unsecured,
+    "cs-legacy" to StationSecurity.Unsecured,
 )
 
 // the stations still failing their check while being migrated
@@ -503,8 +520,9 @@ val authorizer = SecurityProfileAuthorizer(
         when (failure.enforcement) {
             // admitted anyway: the station still has to be configured before it is switched to BLOCK
             Enforcement.REPORT -> stillFailing += failure.ocppId
-            // refused with a 401
-            Enforcement.BLOCK -> logger.warn("[{}] connection refused: {}", failure.ocppId, failure.reason)
+            // refused with a 401; the id comes from the station: escaped, it cannot forge a log line
+            Enforcement.BLOCK ->
+                logger.warn("[{}] connection refused: {}", failure.ocppId.escapedForLog(), failure.reason)
         }
     },
 )
@@ -519,16 +537,13 @@ station that connects without having been reported passes its check, and its sec
 `Enforcement.BLOCK`.
 
 - The username must be the station id (A00.FR.204). A station that `securityOf` does not know (`null`) is refused.
-  The id is the one decoded from the URL, which `securityOf` receives too: a station connecting to
-  `/ocppj/RDAM%20123` sends the username `RDAM 123`. An id holding a `:` cannot authenticate, since the username ends
-  at the first `:` (RFC 7617), which is why OCPP-J 2.0.1 keeps it out of the identity.
-  `securityOf` and the handlers' `accept` receive the id as sent, but the server registers connections by the
-  lowercased id: ids differing only by case are one station, and the newly admitted connection replaces the other.
-  Apply the same case rule in both, or a station holding other credentials can connect as `cs01` and take the slot of
-  `CS01`, replacing its connection: give the same answer for every case of an id, or refuse ids that differ from a
-  known one only by case. For ASCII ids, `String.CASE_INSENSITIVE_ORDER` agrees with that lowercasing: keep the
-  secrets in a `TreeMap(String.CASE_INSENSITIVE_ORDER)` for `securityOf`, and the accepted ids in a
-  `TreeSet(String.CASE_INSENSITIVE_ORDER)` for `accept`.
+  The id is the one decoded from the URL: a station connecting to `/ocppj/RDAM%20123` sends the username `RDAM 123`.
+  An id holding a `:` cannot authenticate, since the username ends at the first `:` (RFC 7617), which is why OCPP-J
+  2.0.1 keeps it out of the identity.
+- The id is case-insensitive (see [Refusing a charging station](#refusing-a-charging-station)): `securityOf` receives
+  the lowercased id, `cs01` for a station connecting as `CS01` or `cs01`, so key the secrets by the lowercased id, as
+  the map above does. The username is compared with the id on that lowercased form: `CS01` may send the username `cs01`.
+  `failure.ocppId` is the lowercased id too.
 - `Enforcement.BLOCK`, the default, refuses a station whose check fails; `REPORT` admits it anyway, which helps while
   a fleet is being configured. An `Unsecured` station is admitted without any check, and nothing is notified.
 - `onFailure` receives each failed check, with the station id, the reason (`UNKNOWN_STATION`, `MISSING_CREDENTIALS`,

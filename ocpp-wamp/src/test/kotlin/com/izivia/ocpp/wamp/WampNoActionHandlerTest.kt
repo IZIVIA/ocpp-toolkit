@@ -58,7 +58,7 @@ class WampNoActionHandlerTest {
         val wampServer = OcppWampServer.newServer(setOf(OCPP_1_6))
         val server = wampServer.asServer(port)
         wampServer.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })

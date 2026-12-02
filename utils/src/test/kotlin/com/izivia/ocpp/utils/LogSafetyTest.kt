@@ -81,6 +81,15 @@ class LogSafetyTest {
     }
 
     @Test
+    fun `escaping renders unicode format characters as unicode escapes`() {
+        // U+202E (right-to-left override), U+200B (zero width space), U+FEFF (BOM), U+E0001 (language tag, a pair)
+        expectThat("CS\u202E10\u200B\uFEFF\uDB40\uDC01X".escapedForLog())
+            .isEqualTo("CS\\u202e10\\u200b\\ufeff\\udb40\\udc01X")
+        // U+1F600, a supplementary character that is not a format character, stays as it is
+        expectThat("CS\uD83D\uDE00X".escapedForLog()).isEqualTo("CS\uD83D\uDE00X")
+    }
+
+    @Test
     fun `escaping bounds the rendered string and gives the original length`() {
         val long = "A".repeat(100) + "\n".repeat(100)
 

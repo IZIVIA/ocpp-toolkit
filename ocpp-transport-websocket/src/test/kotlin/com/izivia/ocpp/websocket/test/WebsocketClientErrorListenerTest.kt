@@ -132,7 +132,7 @@ class WebsocketClientErrorListenerTest {
     ): Run {
         val csms = OcppWampServer.newServer(setOf(OcppVersionWamp.OCPP_1_6))
         csms.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: String): Boolean = OCPP_ID == ocppId
+            override fun accept(ocppId: String): Boolean = OCPP_ID.lowercase() == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         val port = ServerSocket(0).use { it.localPort }

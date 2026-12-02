@@ -50,7 +50,7 @@ class CSMSDispatchedAdmissionTest {
     private val release = CountDownLatch(1)
     private val returned = CountDownLatch(1)
     private val slowAuthorizer = ConnectionAuthorizer { request ->
-        if (request.ocppId == "SLOW") {
+        if (request.ocppId == "slow") {
             try {
                 entered.countDown()
                 release.await(10, SECONDS)

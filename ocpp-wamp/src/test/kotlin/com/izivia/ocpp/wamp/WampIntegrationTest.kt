@@ -39,7 +39,7 @@ class WampIntegrationTest {
         val wampServer = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = wampServer.asServer(port)
         wampServer.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? =
                 when (msg.action?.lowercase()) {
@@ -99,7 +99,7 @@ class WampIntegrationTest {
         )
         val server = wampServer.asServer(port)
         wampServer.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? =
                 WampMessage.CallResult(msg.msgId, heartbeatResponsePayload)
@@ -181,7 +181,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? {
                 Thread.sleep(500)
@@ -216,7 +216,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         server.start()
@@ -266,7 +266,7 @@ class WampIntegrationTest {
             OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0), "ws", OcppWampServerSettings(200))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         server.start()
@@ -295,7 +295,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
@@ -324,7 +324,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         server.start()
@@ -367,7 +367,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         server.start()
@@ -408,7 +408,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6, OcppVersion.OCPP_2_0))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? = null
         })
         server.start()
@@ -440,7 +440,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = "TEST1" == ocppId
+            override fun accept(ocppId: CSOcppId): Boolean = "test1" == ocppId
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage {
                 handlerStarted.countDown()
@@ -484,7 +484,7 @@ class WampIntegrationTest {
         val transport = OcppWampServer.newServer(setOf(OCPP_1_6))
         val server = transport.asServer(port)
         transport.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId): Boolean = ocppId in setOf("TEST1", "TEST2")
+            override fun accept(ocppId: CSOcppId): Boolean = ocppId in setOf("test1", "test2")
 
             override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage {
                 if (meta.ocppId == "TEST1") {

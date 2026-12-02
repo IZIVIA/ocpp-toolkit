@@ -12,6 +12,7 @@ import com.izivia.ocpp.utils.RedactedThrowable
 import com.izivia.ocpp.wamp.getFreePort
 import com.izivia.ocpp.wamp.messages.WampMessage
 import com.izivia.ocpp.wamp.messages.WampMessageMeta
+import com.izivia.ocpp.wamp.server.ConnectionAuthorizer
 import com.izivia.ocpp.wamp.server.OcppWampServer
 import com.izivia.ocpp.wamp.server.OcppWampServerHandler
 import com.izivia.ocpp.wamp.server.asServer
@@ -32,11 +33,14 @@ import strikt.api.expectThat
 import strikt.api.expectThrows
 import strikt.assertions.all
 import strikt.assertions.contains
+import strikt.assertions.isEmpty
 import strikt.assertions.isEqualTo
 import strikt.assertions.isNotEmpty
 import strikt.assertions.isNotNull
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -274,6 +278,26 @@ class OcppWampServerLogLeakTest {
         }
 
     @Test
+    fun `an upgrade whose station id holds a line break fails escaped before its handlers are looked up`() =
+        withLogs { logs ->
+            val sentinel = sentinel()
+            val lookedUp = CopyOnWriteArrayList<CSOcppId>()
+            expectRefusedUpgrade(
+                "/ws/CS1%0D%0AFAKE?token=$sentinel-Q",
+                OCPP_1_6.subprotocol,
+                sentinel,
+                handlers = { ocppId -> lookedUp.add(ocppId).let { emptyList() } }
+            )
+                .contains("forbidden character in chargingStationOcppId")
+                .and {
+                    not().contains("\r")
+                    not().contains("\n")
+                }
+            expectThat(lookedUp).isEmpty()
+            logs.expectNoLeak(sentinel)
+        }
+
+    @Test
     fun `an accepted upgrade is logged without its query string and header values`() = withLogs { logs ->
         val sentinel = sentinel()
         withStation(ocppIdPath = "$OCPP_ID?token=$sentinel-Q", headers = secretHeaders(sentinel)) {
@@ -288,12 +312,23 @@ class OcppWampServerLogLeakTest {
 
     @Test
     fun `a station id holding a line break is logged escaped`() = withLogs { logs ->
-        withStation(ocppIdPath = "CS1%0D%0AFAKE") {
-            logs.awaitEvent("connected") {
+        val authorized = CopyOnWriteArrayList<CSOcppId>()
+        val accepted = CopyOnWriteArrayList<CSOcppId>()
+        withStation(
+            ocppIdPath = "CS1%0D%0AFAKE",
+            authorizer = { request -> authorized.add(request.ocppId) },
+            acceptStation = { ocppId -> accepted.add(ocppId) },
+            expectOpen = false
+        ) { station ->
+            // refused before any callback: no identity may hold a control character
+            expectThat(station.refusal.get(5, TimeUnit.SECONDS)).isEqualTo(404)
+            logs.awaitEvent("refused") {
                 it.formattedMessage.contains("[CS1\\u000d\\u000aFAKE]") &&
-                    it.formattedMessage.contains("connected - number of connections")
+                    it.formattedMessage.contains("connection refused")
             }
         }
+        expectThat(authorized).isEmpty()
+        expectThat(accepted).isEmpty()
         expectThat(logs.events()).isNotEmpty().all {
             get { formattedMessage }.not().contains("\r")
             get { formattedMessage }.not().contains("\n")
@@ -357,10 +392,15 @@ class OcppWampServerLogLeakTest {
      * Runs an upgrade of [uri], carrying the [secretHeaders] of [sentinel], straight through the application, expects
      * it to fail with an [IllegalArgumentException] whose message holds no [sentinel], and returns that message.
      */
-    private fun expectRefusedUpgrade(uri: String, subprotocol: String?, sentinel: String): Assertion.Builder<String> {
+    private fun expectRefusedUpgrade(
+        uri: String,
+        subprotocol: String?,
+        sentinel: String,
+        handlers: (CSOcppId) -> List<OcppWampServerHandler> = { emptyList() }
+    ): Assertion.Builder<String> {
         val app = OcppWampServerApp(
             ocppVersions = setOf(OCPP_1_6),
-            handlers = { emptyList() },
+            handlers = handlers,
             ocppWsEndpoint = OcppWsEndpoint("ws"),
             settings = OcppWampServerSettings()
         )
@@ -429,12 +469,19 @@ class OcppWampServerLogLeakTest {
         }
     }
 
-    private class Station(val server: OcppWampServer, val ws: WebSocket, val received: LinkedBlockingQueue<String>)
+    /** [refusal] completes with the HTTP status of a refused upgrade, or -1 when the failure carries no response. */
+    private class Station(
+        val server: OcppWampServer,
+        val ws: WebSocket,
+        val received: LinkedBlockingQueue<String>,
+        val refusal: CompletableFuture<Int>
+    )
 
     /**
      * Connects one OkHttp station to a real server and runs [block]. [stationAnswer] answers each CALL the station
-     * receives, by its message id, or not at all when it returns null. Without a [subprotocol], the upgrade is
-     * refused by the server and [block] runs without waiting for the connection to open.
+     * receives, by its message id, or not at all when it returns null. Unless [expectOpen], as without a
+     * [subprotocol], the upgrade is expected to be refused and [block] runs without waiting for the connection to
+     * open.
      */
     private fun withStation(
         onAction: (WampMessage) -> WampMessage? = { null },
@@ -443,11 +490,14 @@ class OcppWampServerLogLeakTest {
         ocppIdPath: String = OCPP_ID,
         subprotocol: String? = OCPP_1_6.subprotocol,
         stationAnswer: (String) -> String? = { null },
+        authorizer: ConnectionAuthorizer = ConnectionAuthorizer.ALLOW_ALL,
+        acceptStation: (CSOcppId) -> Boolean = { true },
+        expectOpen: Boolean = subprotocol != null,
         block: (Station) -> Unit
     ) {
-        val wampServer = OcppWampServer.newServer(setOf(OCPP_1_6), listeners = listeners)
+        val wampServer = OcppWampServer.newServer(setOf(OCPP_1_6), listeners = listeners, authorizer = authorizer)
         wampServer.register(object : OcppWampServerHandler {
-            override fun accept(ocppId: CSOcppId) = true
+            override fun accept(ocppId: CSOcppId) = acceptStation(ocppId)
             override fun onAction(meta: WampMessageMeta, msg: WampMessage) = onAction(msg)
         })
         val port = getFreePort()
@@ -455,6 +505,7 @@ class OcppWampServerLogLeakTest {
         server.start()
         val received = LinkedBlockingQueue<String>()
         val connected = CountDownLatch(1)
+        val refusal = CompletableFuture<Int>()
         val http = OkHttpClient()
         val request = Request.Builder()
             .url("ws://localhost:$port/ws/$ocppIdPath")
@@ -465,7 +516,9 @@ class OcppWampServerLogLeakTest {
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) = connected.countDown()
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = Unit
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    refusal.complete(response?.code ?: -1)
+                }
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     received.add(text)
                     WampMessage.parse(text)
@@ -476,8 +529,8 @@ class OcppWampServerLogLeakTest {
             }
         )
         try {
-            if (subprotocol != null) expectThat(connected.await(5, TimeUnit.SECONDS)).isEqualTo(true)
-            block(Station(wampServer, ws, received))
+            if (expectOpen) expectThat(connected.await(5, TimeUnit.SECONDS)).isEqualTo(true)
+            block(Station(wampServer, ws, received, refusal))
         } finally {
             ws.close(1000, null)
             http.dispatcher.executorService.shutdown()

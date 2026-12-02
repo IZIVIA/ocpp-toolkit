@@ -52,6 +52,9 @@ class RefusedStationHandshakeTest {
     private val port = ServerSocket(0).use { it.localPort }
     private val connected = CopyOnWriteArrayList<String>()
 
+    // the ids the station configuration, which decides accept, was asked for
+    private val asked = CopyOnWriteArrayList<String>()
+
     private val websocketSetting = ServerSetting(
         port = port,
         path = "ws",
@@ -98,6 +101,23 @@ class RefusedStationHandshakeTest {
     }
 
     @Test
+    fun `a station id holding a control character or a line separator is refused with 404 before accept`() {
+        val server = csms(listOf(websocketSetting))
+        server.start()
+
+        try {
+            // CR LF, DEL and U+2028, percent-encoded in the url
+            listOf("CS1%0D%0AFAKE", "CS1%7F", "CS1%E2%80%A8").forEach { ocppId ->
+                expectThat(handshakeStatus(ocppId)).describedAs("handshake of $ocppId").isEqualTo(404)
+            }
+            expectThat(asked).isEmpty()
+            expectThat(connected).isEmpty()
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `refusal answers 404 with SOAP on the same port and SOAP calls still route`() {
         val soapSetting = ServerSetting(
             port = port,
@@ -126,7 +146,11 @@ class RefusedStationHandshakeTest {
         return ApiFactory.csmsOcppServer(
             csmsSettings = CSMSSettings(servers),
             csmsApiCallbacks = listOf(callbacks),
-            fn = { ChargingStationConfig(acceptConnection = it == "ACCEPTED", soapUrl = null) }
+            // the WebSocket admission passes the lowercased id, the SOAP transport the id as sent
+            fn = {
+                asked += it
+                ChargingStationConfig(acceptConnection = it.equals("ACCEPTED", ignoreCase = true), soapUrl = null)
+            }
         )
     }
 
