@@ -12,7 +12,10 @@ enum class OcppErrorCategory {
     /** An incoming message has no registered handler. */
     UNHANDLED_ACTION,
 
-    /** An incoming message or payload cannot be parsed, or an outgoing payload cannot be serialized. */
+    /**
+     * An incoming message or payload cannot be parsed, or an outgoing payload cannot be serialized. A SOAP server also
+     * reports a request whose envelope identity differs from the URL one, which it refuses.
+     */
     PROTOCOL_ERROR,
 
     /**
@@ -45,7 +48,7 @@ enum class OcppErrorCategory {
  * breaks no `copy` nor destructuring declaration.
  *
  * @property ocppId the OCPP id of the charging station: on a server, as received by the handler once a SOAP message is
- * parsed, and from the URL until then; on a client, its own id
+ * parsed, and from the URL until then or when the envelope identity differs from the URL one; on a client, its own id
  * @property ocppVersion the OCPP version as a WebSocket subprotocol name, for instance `ocpp1.6`: unknown to a SOAP
  * client created without a version
  * @property errorCode the OCPP error code answered to the peer, if any: never set over SOAP, which answers with an HTTP

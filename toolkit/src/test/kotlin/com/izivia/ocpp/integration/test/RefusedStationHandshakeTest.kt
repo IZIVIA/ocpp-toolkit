@@ -126,7 +126,8 @@ class RefusedStationHandshakeTest {
         return ApiFactory.csmsOcppServer(
             csmsSettings = CSMSSettings(servers),
             csmsApiCallbacks = listOf(callbacks),
-            fn = { ChargingStationConfig(acceptConnection = it == "ACCEPTED", soapUrl = null) }
+            // the SOAP server gives accept the url id lowercased
+            fn = { ChargingStationConfig(acceptConnection = it.equals("ACCEPTED", ignoreCase = true), soapUrl = null) }
         )
     }
 

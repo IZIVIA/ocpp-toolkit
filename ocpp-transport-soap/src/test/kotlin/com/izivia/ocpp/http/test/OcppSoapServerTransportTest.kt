@@ -38,7 +38,7 @@ class OcppSoapServerTransportTest {
             HeartbeatResp(currentTime = Instant.parse("2022-05-17T15:42:00.503Z"))
         }, { ChargingStationConfig(true, null) })
 
-        val request = Request(Method.POST, "http://127.0.0.1:5002/ocpp/soap/HeartBeat/1234")
+        val request = Request(Method.POST, "http://127.0.0.1:5002/ocpp/soap/HeartBeat/CS1")
             .body(
                 """
                 <S:Envelope xmlns:S="http://www.w3.org/2003/05/soap-envelope">
@@ -92,7 +92,7 @@ class OcppSoapServerTransportTest {
             HeartbeatResp(currentTime = Instant.parse("2022-05-17T15:42:00.503Z"))
         }, { ChargingStationConfig(true, null) })
 
-        val request = Request(Method.POST, "http://127.0.0.1:5002/ocpp/soap/HeartBeat/1234")
+        val request = Request(Method.POST, "http://127.0.0.1:5002/ocpp/soap/HeartBeat/CS1")
             .body(
                 """
                 <S:Envelope xmlns:S="http://www.w3.org/2003/05/soap-envelope">

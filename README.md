@@ -470,6 +470,23 @@ included, with a CALLERROR `InternalError` "No action handler found". Such a sta
 station connected while refusing it, accept the connection and answer its BootNotification with `Rejected` or
 `Pending`.
 
+### Charging station identity over SOAP
+
+Over SOAP, each request is a POST to `/<path>/<action>/<id>`, and `fn` (or the `accept` of
+`OcppSoapServerTransport.receiveMessage`) decides on that URL `<id>`. The identity is case-insensitive: OCPP 2.0.1
+types it as `identifierString`, "a case-insensitive dataType" (Part 2 §2.1.4). So:
+
+- `fn` receives the URL id lowercased (`String.lowercase()`), whatever the case the station sent: compare it with
+  lowercased ids;
+- the `chargeBoxIdentity` header of the envelope must name the same station as the URL, ignoring case. A request whose
+  header differs, or lacks it, is refused before any handler runs, with an HTTP 400 and the SOAP fault `Sender`
+  `IdentityMismatch` ("Sender sent the wrong identity value", OCPP-S 1.6 §4). An `OcppErrorListener` receives a
+  `PROTOCOL_ERROR` naming the URL id;
+- the handler's `RequestMetadata.chargingStationId` is the `chargeBoxIdentity` as the station sent it.
+
+A URL id holding a control character, a Unicode line or paragraph separator or a Unicode format character (such as
+U+202E), once percent-decoded, is answered with a 404 before `fn` is called: no OCPP identity holds one.
+
 ### Charging station authentication
 
 Security profiles 1 and 2 authenticate a charging station with HTTP Basic authentication on its WebSocket upgrade
@@ -686,7 +703,7 @@ station's own id.
 | Category           | Reported when                                                                                       |
 |--------------------|-----------------------------------------------------------------------------------------------------|
 | `UNHANDLED_ACTION` | an incoming message has no registered handler                                                       |
-| `PROTOCOL_ERROR`   | an incoming message or payload cannot be parsed, or a response cannot be serialized                 |
+| `PROTOCOL_ERROR`   | an incoming message or payload cannot be parsed, or a response cannot be serialized; over SOAP, a request whose envelope identity differs from the URL one |
 | `HANDLER_ERROR`    | a registered handler throws, an `Error` included                                                    |
 | `TRANSPORT_ERROR`  | the transport fails while processing a message, for instance when the calls executor does not run a call |
 

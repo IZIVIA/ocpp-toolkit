@@ -32,6 +32,8 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Changed
 
+- **BREAKING:** `ocpp-transport-soap`, `toolkit`: the SOAP server gives `accept` (`fn` with the `toolkit` module) the URL charging station id lowercased (`String.lowercase()`), its one canonical form, since the identity is case-insensitive (OCPP 2.0.1 Part 2 §2.1.4, `identifierString`). An `accept` that compares the id with mixed- or upper-case ids refuses these stations: compare with lowercased ids, or ignore case. The handler's `RequestMetadata.chargingStationId` still holds the `chargeBoxIdentity` as sent (#131)
+- `ocpp-transport-soap`: a URL charging station id holding a control character, a Unicode line or paragraph separator or a Unicode format character (such as U+202E) is answered with a 404 before `accept` is called (#168)
 - `ocpp-wamp`: the default inbound CALL executor of `OcppWampServer` is bounded by the new `OcppWampServerSettings.maxConcurrentCalls` and `maxQueuedCalls`, over all the stations of the server; a CALL beyond is answered with an `InternalError` `CALLERROR`, and the server shuts its own executor down. `OcppWampServerSettings(timeoutInMs)` still compiles, from Kotlin and Java (#180)
 - **BREAKING:** `ocpp-wamp`: an `OcppWampServer` connection always uses the handlers that accepted its own handshake. A `WsFilter` in front of the WebSocket handler must call it synchronously: a handler called later or on another thread finds no admission, and its connection is closed with 1011 and registers nothing. Earlier versions accepted such a filter (#178)
 - **BREAKING:** `generic-api`: `CSApi` gains an abstract `getDiagnostics(meta, GetDiagnosticsReq)` with its own `GetDiagnosticsReq` / `GetDiagnosticsResp`. This is a source and binary break: add the method to every `CSApi` implementation and recompile, otherwise the first `GetDiagnostics` a station receives throws `AbstractMethodError`. On OCPP 1.2, 1.5 and 1.6, `GetDiagnostics` now reaches `getDiagnostics` instead of `getLog` (which no longer receives it with `requestId = 1` and `logType = DiagnosticsLog`): move any diagnostics-upload code from `getLog` to `getDiagnostics`. `getLog` is now only used on OCPP 2.0.1 and on 1.6 with the security whitepaper enabled (#113)
@@ -53,6 +55,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-transport-soap`: the SOAP server refuses a request whose `chargeBoxIdentity` differs from the URL id that `accept` approved, ignoring case, or lacks it: the handler is not called, the station gets an HTTP 400 with the SOAP fault `IdentityMismatch` (OCPP-S 1.6 §4), and an `OcppErrorListener` receives a `PROTOCOL_ERROR` naming the URL id. A station accepted under one id could act under another (#131)
 - `ocpp-transport-websocket`: `WebsocketServer` evaluates a station's `acceptConnection` once per handshake instead of once per action (#178)
 - `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
 - `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
