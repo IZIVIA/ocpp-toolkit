@@ -118,6 +118,12 @@ class SecurityProfileAuthorizerTest {
     }
 
     @Test
+    fun `username matching the station id only by uppercase folding is refused, as the canonical id is the lowercase one`() {
+        // 'ſ' (U+017F) uppercases to 'S', but its lowercase is itself: "cſ201" is not the station "cs201"
+        expectRefused(request("CS201", basicAuthorization("Cſ201", PASSWORD)), "CS201", USERNAME_MISMATCH)
+    }
+
+    @Test
     fun `station authenticating with another station id is refused`() {
         expectRefused(request("CS201", basicAuthorization("CS16", PASSWORD)), "CS201", USERNAME_MISMATCH)
     }
