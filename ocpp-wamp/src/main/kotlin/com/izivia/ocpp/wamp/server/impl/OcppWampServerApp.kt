@@ -84,6 +84,10 @@ class OcppWampServerApp internal constructor(
     private val connections = ConnectionsMap()
     private val stationLocks = StationLocks()
     private val shutdown = AtomicBoolean(false)
+
+    /** Whether [shutdown] has begun: from then on, a new connection is closed as soon as it opens. */
+    internal val shuttingDown: Boolean
+        get() = shutdown.get()
     private val inFlightInboundCalls = AtomicInteger()
     private val callsExecutor: Executor = settings.buildCallsExecutor()
 

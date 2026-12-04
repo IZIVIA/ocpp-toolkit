@@ -66,6 +66,8 @@ class UndertowOcppWampServer(
 
     private fun admit(exch: HttpServerExchange): WebSocketUpgradeDecision? {
         val ocppId = ocppWsEndpoint.extractChargingStationOcppId(exch.requestURI) ?: return null
+        // a server shutting down upgrades nothing, rather than closing the connection as soon as it opens
+        if (wsApp.shuttingDown) return STOPPING
         // authorized first, so that an unknown station gets the 401 of bad credentials rather than a 404 telling
         // its id is unknown: how long the answer takes is up to the authorizer
         if (!isAuthorized(ocppId, exch)) return UNAUTHORIZED
@@ -76,6 +78,9 @@ class UndertowOcppWampServer(
             logger.info("[${ocppId.escapedForLog()}] connection refused - no handler accepts it")
             return WebSocketUpgradeDecision.Refuse(Status.NOT_FOUND)
         }
+        // again once the callbacks have returned, for a shutdown that began while they ran. One beginning after this
+        // check still lets the handshake upgrade: the connection is then closed as it opens
+        if (wsApp.shuttingDown) return STOPPING
         exch.putAttachment(admissionKey, HandshakeAdmission(ocppId, acceptingHandlers))
         return WebSocketUpgradeDecision.Accept
     }
@@ -139,6 +144,10 @@ class UndertowOcppWampServer(
             Status.UNAUTHORIZED,
             listOf("WWW-Authenticate" to "Basic realm=\"OCPP\"")
         )
+
+        // without Retry-After, as the dispatched admission answers once the HTTP server stops: when the server is back
+        // is not known
+        private val STOPPING = WebSocketUpgradeDecision.Refuse(Status.SERVICE_UNAVAILABLE)
 
         // 1011, unexpected condition: a fixed reason, telling the station nothing of its path or headers
         private val NOT_ADMITTED = WsStatus(1011, "connection not admitted")
