@@ -14,12 +14,14 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.Test
+import strikt.api.expect
 import strikt.api.expectCatching
 import strikt.api.expectThat
 import strikt.api.expectThrows
 import strikt.assertions.containsExactly
 import strikt.assertions.hasSize
 import strikt.assertions.isEqualTo
+import strikt.assertions.isFalse
 import strikt.assertions.isSuccess
 import strikt.assertions.isTrue
 import java.net.ServerSocket
@@ -78,6 +80,60 @@ class CSMSStopTest {
         } finally {
             client.close()
             if (!stopped) csms.stop()
+        }
+    }
+
+    @Test
+    fun `stop refuses with 503 a handshake arriving while the transports drain`() {
+        val port = getFreePort()
+        val transport = WebsocketServer(
+            setOf(OcppVersion.OCPP_1_6),
+            "ws",
+            settings = OcppWampServerSettings(timeoutInMs = 5_000)
+        )
+        val csms = CSMS(
+            transports = mapOf(transport to (port to setOf(OcppVersion.OCPP_1_6))),
+            csmsApis = setOf(mockk<ChargePointOperations16>(relaxed = true)),
+            fn = { ChargingStationConfig(acceptConnection = true, soapUrl = null) }
+        )
+        val client = WebsocketClient("TEST1", OcppVersionWamp.OCPP_1_6, "ws://localhost:$port/ws")
+        val release = CountDownLatch(1)
+        csms.start()
+
+        var stop: CompletableFuture<Void>? = null
+        try {
+            val handlerStarted = CountDownLatch(1)
+            client.receiveMessageClass(ClearCacheReq::class, "ClearCache") { _: ClearCacheReq ->
+                handlerStarted.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                ClearCacheResp(ClearCacheStatus.Accepted)
+            }
+            client.connect()
+            val response = CompletableFuture.supplyAsync {
+                awaitConnected(timeoutMs = 10_000) {
+                    transport.sendMessageClass(ClearCacheResp::class, "TEST1", "ClearCache", ClearCacheReq())
+                }
+            }
+            expectThat(handlerStarted.await(15, TimeUnit.SECONDS))
+                .describedAs { "handler started, call $response" }
+                .isTrue()
+
+            // the pending call holds the drain open until released
+            stop = CompletableFuture.runAsync { csms.stop() }
+            val late = handshakeOnceDraining(port, "LATE")
+
+            expect {
+                that(late.status).isEqualTo(503)
+                that(response.isDone).describedAs("pending call answered").isFalse()
+            }
+
+            release.countDown()
+            stop.get(10, TimeUnit.SECONDS)
+            expectThat(response.get(5, TimeUnit.SECONDS).status).isEqualTo(ClearCacheStatus.Accepted)
+        } finally {
+            release.countDown()
+            client.close()
+            if (stop == null) csms.stop() else runCatching { stop.get(10, TimeUnit.SECONDS) }
         }
     }
 
@@ -185,4 +241,15 @@ class CSMSStopTest {
         csmsApis = setOf(mockk<ChargePointOperations16>(relaxed = true)),
         fn = { ChargingStationConfig(acceptConnection = true, soapUrl = null) }
     )
+
+    // stop() raises the shutdown flag of the transport as it starts, a moment after it is called: the handshakes
+    // upgraded before it are retried, until one is refused or the deadline passes
+    private fun handshakeOnceDraining(port: Int, ocppId: String): Handshake {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        var result: Handshake
+        do {
+            result = handshake(port, ocppId)
+        } while (result.status == 101 && System.nanoTime() < deadline)
+        return result
+    }
 }
