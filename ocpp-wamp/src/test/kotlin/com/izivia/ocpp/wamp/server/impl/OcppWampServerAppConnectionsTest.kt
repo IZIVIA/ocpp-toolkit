@@ -661,6 +661,30 @@ class OcppWampServerAppConnectionsTest {
         }
     }
 
+    @Test
+    fun `should not ping a connection opened while shutting down`() {
+        val entered = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        // the handlers are resolved after the shutdown check and before the connection is registered
+        handlers = {
+            entered.countDown()
+            released.await(5, TimeUnit.SECONDS)
+            emptyList()
+        }
+        val socket = AtomicReference<FakeWebsocket>()
+        val connecting = thread { socket.set(connectPinged("CS1")) }
+        expectThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+
+        pingApp.shutdown()
+        released.countDown()
+        connecting.join(5_000)
+        socket.get().advanceBy(10_000)
+
+        expectThat(socket.get().sentPings).isEqualTo(0)
+        expectThat(socket.get().closedWith).isNull()
+        expectThat(socket.get().pendingTasks).isEqualTo(0)
+    }
+
     /** A handler whose every call signals [entered], then blocks until [released] before answering. */
     private fun blockingHandler(entered: CountDownLatch, released: CountDownLatch) = object : OcppWampServerHandler {
         override fun accept(ocppId: String) = true

@@ -332,6 +332,12 @@ class OcppWampServerApp internal constructor(
 
             // last, once every handler is set: a timeout closes the socket through onClose like any other closure
             chargingStationConnection.liveness?.start()
+            // The connection is registered before this check, and shutdown sets its flag before stopping the timers
+            // of the registered connections: either that loop sees this connection, or this check sees the flag.
+            // Without it, a connection opened while shutdown drains would ping, and could close with 1001.
+            if (shutdown.get()) {
+                chargingStationConnection.liveness?.stop()
+            }
         } catch (e: Exception) {
             logger.error(
                 "Error during new connection with ${request.uri.path.escapedForLog(MAX_LOGGED_PATH)}: " +
