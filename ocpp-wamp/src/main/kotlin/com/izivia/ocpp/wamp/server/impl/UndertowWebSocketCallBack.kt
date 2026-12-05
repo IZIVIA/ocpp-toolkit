@@ -95,6 +95,8 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
                     override fun onError(channel: WebSocketChannel, context: Void?, throwable: Throwable) =
                         IoUtils.safeClose(channel)
                 })
+                // closing twice is harmless: whichever of the flush and the backstop comes first closes the channel
+                schedule(CLOSE_FLUSH_TIMEOUT_MILLIS) { IoUtils.safeClose(channel) }
             }
 
             fun triggerInboundFrame() = inboundFrameHandlers.forEach { it() }
@@ -201,6 +203,14 @@ private fun WsStatus.logged() = "$code ${description.escapedForLog()}"
 
 /** The upgrade path is bounded higher than a station id: it holds the endpoint path too. */
 private const val MAX_LOGGED_PATH = 256
+
+/**
+ * How long a close without waiting for the peer waits for its Close frame to be flushed before closing the channel
+ * anyway. Undertow's `WebSockets.sendClose` takes no timeout: when the peer stopped reading and the TCP send buffer is
+ * full, the flush, and the close in its callback, would otherwise wait for the kernel retransmission timeout, the
+ * connection staying registered meanwhile.
+ */
+internal const val CLOSE_FLUSH_TIMEOUT_MILLIS = 5_000L
 
 fun requiresWebSocketUpgrade(): (HttpServerExchange) -> Boolean = { httpServerExchange ->
     val containsValidConnectionHeader = httpServerExchange.requestHeaders["Connection"]
