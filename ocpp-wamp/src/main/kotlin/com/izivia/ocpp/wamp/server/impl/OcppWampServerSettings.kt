@@ -11,11 +11,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * The settings of a WebSocket CSMS server, and the executor running the CALLs the charging stations send.
  *
- * The default executor is bounded by [maxConcurrentCalls] and [maxQueuedCalls], over all the stations of the server:
- * there is no fairness between them, so many stations sending slow calls, or one station that does not wait for its
- * answers, can take every thread, and the calls of the other stations are then rejected. A rejected CALL is answered
- * with one `InternalError` CALLERROR and reported once to the server's `OcppErrorListener`, as a `TRANSPORT_ERROR`
- * event with the `INTERNAL_ERROR` code.
+ * The default executor is bounded by [maxConcurrentCalls] and [maxQueuedCalls], over all the stations of the server.
+ * Whatever the executor, a station has at most [maxCallsPerStation] calls running or queued, so that one station that
+ * does not wait for its answers cannot take every thread from the others; many stations sending slow calls still can.
+ * A rejected CALL, by the executor or by the bound of its station, is answered with one `InternalError` CALLERROR and
+ * reported once to the server's `OcppErrorListener`, as a `TRANSPORT_ERROR` event with the `INTERNAL_ERROR` code.
  *
  * @property timeoutInMs how long a call to a station waits for its answer, and how long the server shutdown waits for
  * the inbound calls in flight to be answered.
@@ -33,7 +33,15 @@ open class OcppWampServerSettings(
      * is rejected. Zero rejects a call as soon as every thread is busy. Ignored when [buildCallsExecutor] is
      * overridden.
      */
-    val maxQueuedCalls: Int = DEFAULT_MAX_QUEUED_CALLS
+    val maxQueuedCalls: Int = DEFAULT_MAX_QUEUED_CALLS,
+    /**
+     * How many inbound calls of one charging station may be running or queued at once, counted by station id over
+     * its successive connections; a call beyond is rejected, while the calls of the other stations are still served.
+     * A conforming station has one call in flight at a time, but a slot is freed only once the answer of its call is
+     * sent, so that a station sending its next call as soon as it receives an answer may find it still taken: keep
+     * the bound above one. Applies whether or not [buildCallsExecutor] is overridden.
+     */
+    val maxCallsPerStation: Int = DEFAULT_MAX_CALLS_PER_STATION
 ) {
     /**
      * Settings with the given [timeoutInMs] and the default call bounds: the constructor of the releases before
@@ -44,9 +52,24 @@ open class OcppWampServerSettings(
     // `OcppWampServerSettings()`
     constructor(timeoutInMs: Long = 30_000) : this(timeoutInMs, defaultMaxConcurrentCalls(), DEFAULT_MAX_QUEUED_CALLS)
 
+    /**
+     * Settings with the given [timeoutInMs], [maxConcurrentCalls] and [maxQueuedCalls], and the default
+     * [maxCallsPerStation]: the constructor of the releases before [maxCallsPerStation], kept for the Kotlin, Java and
+     * compiled callers.
+     */
+    // a Kotlin call that passes no bound per station resolves here, as it leaves fewer defaults unused than the
+    // primary constructor; the default values keep the synthetic constructor the callers compiled against the
+    // previous releases use for a call that leaves one of these parameters out
+    constructor(
+        timeoutInMs: Long = 30_000,
+        maxConcurrentCalls: Int = defaultMaxConcurrentCalls(),
+        maxQueuedCalls: Int = DEFAULT_MAX_QUEUED_CALLS
+    ) : this(timeoutInMs, maxConcurrentCalls, maxQueuedCalls, DEFAULT_MAX_CALLS_PER_STATION)
+
     init {
         require(maxConcurrentCalls > 0) { "maxConcurrentCalls must be positive, was $maxConcurrentCalls" }
         require(maxQueuedCalls >= 0) { "maxQueuedCalls must not be negative, was $maxQueuedCalls" }
+        require(maxCallsPerStation > 0) { "maxCallsPerStation must be positive, was $maxCallsPerStation" }
     }
 
     /**
@@ -59,7 +82,8 @@ open class OcppWampServerSettings(
      * still queued are dropped, before the connections are closed: they never run and are never answered.
      *
      * An override runs the calls on an executor of its own: [maxConcurrentCalls] and [maxQueuedCalls] no longer
-     * apply, and the executor is the caller's to shut down, as the server never does. Returning
+     * apply, [maxCallsPerStation] still does, and the executor is the caller's to shut down, as the server never does.
+     * Returning
      * `super.buildCallsExecutor()` unchanged keeps the default executor, which the server still shuts down; wrapping
      * it makes the caller its owner. An executor that throws at submission makes the server answer and report the
      * call as rejected.
@@ -68,6 +92,8 @@ open class OcppWampServerSettings(
 }
 
 private const val DEFAULT_MAX_QUEUED_CALLS = 1024
+
+private const val DEFAULT_MAX_CALLS_PER_STATION = 4
 
 private fun defaultMaxConcurrentCalls() = 32 * Runtime.getRuntime().availableProcessors()
 

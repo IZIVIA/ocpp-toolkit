@@ -377,6 +377,7 @@ On the CSMS side, the CALLs the stations send run on the executor of `OcppWampSe
 `ServerSetting.wampSettings`. By default it is bounded: up to `maxConcurrentCalls` calls run at once, on daemon threads
 named `ocpp-wamp-call-<n>`, and up to `maxQueuedCalls` more wait for a thread. The defaults are
 `32 × availableProcessors()` threads, the worker thread count the toolkit gives Undertow, and 1024 queued calls.
+Whatever the executor, one station may have at most `maxCallsPerStation` calls running or queued, 4 by default.
 
 ```kotlin
 ServerSetting(
@@ -384,17 +385,26 @@ ServerSetting(
     path = "ws",
     ocppVersion = setOf(OcppVersion.OCPP_1_6),
     transportType = TransportEnum.WEBSOCKET,
-    wampSettings = OcppWampServerSettings(timeoutInMs = 30_000, maxConcurrentCalls = 64, maxQueuedCalls = 256)
+    wampSettings = OcppWampServerSettings(
+        timeoutInMs = 30_000,
+        maxConcurrentCalls = 64,
+        maxQueuedCalls = 256,
+        maxCallsPerStation = 2
+    )
 )
 ```
 
-A CALL arriving when every thread is busy and the queue is full is rejected: the station gets one
-`[4,"<id>","InternalError","Internal error",{}]`, and the `OcppErrorListener` one `TRANSPORT_ERROR` event with the
-`INTERNAL_ERROR` code (see [Observing OCPP errors](#observing-ocpp-errors)). The bound is global to the server, with no
-fairness between stations: many stations sending slow calls, or one station that does not wait for its answers, can
-take every thread, and the calls of the other stations are then rejected. A conforming station takes one thread at a
-time: OCPP-J 1.6 §4.1.1 says a station "SHOULD NOT send a CALL message to the other party unless all the CALL messages
-it sent before have been responded to or have timed out".
+A CALL arriving when every thread is busy and the queue is full, or when its station already has `maxCallsPerStation`
+calls running or queued, is rejected: the station gets one `[4,"<id>","InternalError","Internal error",{}]`, and the
+`OcppErrorListener` one `TRANSPORT_ERROR` event with the `INTERNAL_ERROR` code (see
+[Observing OCPP errors](#observing-ocpp-errors)). A conforming station has one call in flight at a time: OCPP-J 1.6
+§4.1.1 says a station "SHOULD NOT send a CALL message to the other party unless all the CALL messages it sent before
+have been responded to or have timed out". The bound per station keeps one station that does not wait for its answers
+from taking every thread, while the other stations are still served. It counts the calls by station id,
+case-insensitively, over the successive connections of the station: a reconnection does not reset it while the calls
+of the previous connection still run. A slot is freed once the answer of its call is sent, so a station that sends its
+next CALL as soon as it receives an answer may still find the slot taken for a moment: keep the bound above one. Many
+stations sending slow calls can still take every thread of the server-wide bound.
 
 On shutdown, the server waits up to `timeoutInMs` for the accepted calls to be answered, closes the connections, then
 stops the threads of its default executor, within two more seconds. When that wait times out, the calls still queued in
@@ -403,7 +413,7 @@ answer for them. The calls still running a second after the connections are clos
 executor is left as it is: nothing is dropped from it.
 
 Override `buildCallsExecutor()` to run the calls on an executor of your own. `maxConcurrentCalls` and `maxQueuedCalls`
-are then ignored, and the executor is yours to shut down: the server never shuts it down. An override returning
+are then ignored, `maxCallsPerStation` still applies, and the executor is yours to shut down: the server never shuts it down. An override returning
 `super.buildCallsExecutor()` as is keeps the default executor, which the server still shuts down.
 
 ### WebSocket events
