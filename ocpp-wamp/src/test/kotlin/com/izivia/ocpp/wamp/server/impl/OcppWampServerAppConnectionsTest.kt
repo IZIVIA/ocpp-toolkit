@@ -596,6 +596,15 @@ class OcppWampServerAppConnectionsTest {
             pongHandlers.add(fn)
         }
 
+        // the liveness hooks are not used while the server sends no Ping
+        override fun onInboundFrame(fn: () -> Unit) {}
+
+        override fun sendPing() {}
+
+        override fun schedule(delayMillis: Long, task: () -> Unit) = ScheduledTask {}
+
+        override fun closeWithoutWaiting(status: WsStatus) = close(status)
+
         fun receivePing() = pingHandlers.forEach { it() }
 
         fun receivePong() = pongHandlers.forEach { it() }

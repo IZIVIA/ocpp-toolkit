@@ -12,8 +12,12 @@ import org.http4k.websocket.WsHandler
 import org.http4k.websocket.WsMessage
 import org.http4k.websocket.WsStatus
 import org.slf4j.LoggerFactory
+import org.xnio.IoUtils
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * Taken from Http4kUndertowWebSocketCallBack
@@ -54,6 +58,7 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
         val socket = object : PushPullAdaptingWebSocket(), ControlFrameAwareWebsocket {
             private val pingHandlers = CopyOnWriteArrayList<() -> Unit>()
             private val pongHandlers = CopyOnWriteArrayList<() -> Unit>()
+            private val inboundFrameHandlers = CopyOnWriteArrayList<() -> Unit>()
 
             override fun onPing(fn: () -> Unit) {
                 pingHandlers.add(fn)
@@ -62,6 +67,37 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
             override fun onPong(fn: () -> Unit) {
                 pongHandlers.add(fn)
             }
+
+            override fun onInboundFrame(fn: () -> Unit) {
+                inboundFrameHandlers.add(fn)
+            }
+
+            override fun sendPing() = WebSockets.sendPing(ByteBuffer.allocate(0), channel, null)
+
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                try {
+                    val key = channel.ioThread.executeAfter(
+                        task,
+                        delayMillis.coerceIn(0, MAX_ADMISSION_DELAY_MILLIS),
+                        TimeUnit.MILLISECONDS
+                    )
+                    ScheduledTask { key.remove() }
+                } catch (_: RejectedExecutionException) {
+                    // the I/O thread is stopping, and the connection with it
+                    ScheduledTask {}
+                }
+
+            override fun closeWithoutWaiting(status: WsStatus) {
+                logger.info("$logContext - closing websocket without waiting for the peer: WsStatus ${status.logged()}")
+                WebSockets.sendClose(status.code, status.description, channel, object : WebSocketCallback<Void> {
+                    override fun complete(channel: WebSocketChannel, context: Void?) = IoUtils.safeClose(channel)
+
+                    override fun onError(channel: WebSocketChannel, context: Void?, throwable: Throwable) =
+                        IoUtils.safeClose(channel)
+                })
+            }
+
+            fun triggerInboundFrame() = inboundFrameHandlers.forEach { it() }
 
             fun triggerPing() = pingHandlers.forEach { it() }
 
@@ -100,6 +136,7 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
                 channel: WebSocketChannel,
                 message: BufferedTextMessage
             ) {
+                socket.triggerInboundFrame()
                 try {
                     socket.triggerMessage(WsMessage(message.data))
                 } catch (e: IOException) {
@@ -121,16 +158,20 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
             override fun onFullBinaryMessage(
                 channel: WebSocketChannel,
                 message: BufferedBinaryMessage
-            ) =
+            ) {
+                socket.triggerInboundFrame()
                 message.data.resource.forEach { socket.triggerMessage(WsMessage(it)) }
+            }
 
             override fun onFullPingMessage(channel: WebSocketChannel, message: BufferedBinaryMessage) {
+                socket.triggerInboundFrame()
                 // replies with a pong and frees the message
                 super.onFullPingMessage(channel, message)
                 socket.triggerPing()
             }
 
             override fun onFullPongMessage(channel: WebSocketChannel, message: BufferedBinaryMessage) {
+                socket.triggerInboundFrame()
                 message.data.free()
                 socket.triggerPong()
             }
