@@ -9,6 +9,7 @@ import com.izivia.ocpp.utils.OcppErrorListener
 import com.izivia.ocpp.utils.notifySafely
 import com.izivia.ocpp.wamp.core.FrameLog
 import com.izivia.ocpp.wamp.core.WampCallManager
+import com.izivia.ocpp.wamp.core.internalErrorFor
 import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.wamp.core.logRef
 import com.izivia.ocpp.utils.redactedForLog
@@ -683,13 +684,6 @@ class OcppWampServerApp internal constructor(
 private const val MAX_LOGGED_PATH = 256
 
 class NoConnectionException(e: String) : IllegalStateException(e)
-
-/**
- * The CALLERROR answering the call [msgId] whose handling failed. OCPP-J 1.6 §4.2.3: "If there are no error details
- * you MUST fill in an empty object {}". The failure itself is never sent to the peer.
- */
-private fun internalErrorFor(msgId: String) =
-    WampMessage.CallError(msgId, MessageErrorCode.INTERNAL_ERROR, "Internal error", "{}")
 
 private fun Throwable.isConnectionReset(): Boolean =
     this is SocketException && this.message.equals("Connection reset")

@@ -21,6 +21,7 @@ import org.http4k.websocket.WsMessage
 import org.http4k.websocket.WsResponse
 import org.junit.jupiter.api.Test
 import strikt.api.expectThat
+import strikt.assertions.isA
 import strikt.assertions.isEmpty
 import strikt.assertions.isEqualTo
 import strikt.assertions.isNotNull
@@ -31,6 +32,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class OkHttpOcppWampClientErrorListenerTest {
 
@@ -69,37 +71,77 @@ class OkHttpOcppWampClientErrorListenerTest {
     }
 
     @Test
-    fun `should report a throwing handler without answering`() {
+    fun `should report a throwing handler and answer it with an InternalError`() {
         val run = exchange(call, onAction = { _, _ -> throw handlerFailure })
 
         expectThat(run.events).single().and {
             get { category }.isEqualTo(OcppErrorCategory.HANDLER_ERROR)
             get { action }.isEqualTo("Heartbeat")
             get { messageId }.isEqualTo("msg-1")
-            get { errorCode }.isNull()
+            get { errorCode }.isEqualTo(MessageErrorCode.INTERNAL_ERROR)
             get { cause }.isSameInstanceAs(handlerFailure)
         }
-        expectThat(run.answers).isEmpty()
+        expectThat(run.answers).single().isInternalError()
     }
 
     @Test
-    fun `should not answer a throwing handler without a listener`() {
+    fun `should answer a throwing handler the same without a listener`() {
         val run = exchange(call, errorListener = null, onAction = { _, _ -> throw handlerFailure })
 
-        expectThat(run.answers).isEmpty()
+        expectThat(run.answers).single().isInternalError()
     }
 
     @Test
-    fun `should report a handler throwing an Error without answering`() {
+    fun `should report a handler throwing an Error and answer it with an InternalError`() {
         val error = NoClassDefFoundError("handler dependency missing")
         val run = exchange(call, onAction = { _, _ -> throw error })
 
         expectThat(run.events).single().and {
             get { category }.isEqualTo(OcppErrorCategory.HANDLER_ERROR)
             get { messageId }.isEqualTo("msg-1")
+            get { errorCode }.isEqualTo(MessageErrorCode.INTERNAL_ERROR)
             get { cause }.isSameInstanceAs(error)
         }
+        expectThat(run.answers).single().isInternalError()
+    }
+
+    @Test
+    fun `should answer a throwing handler exactly once without trying the next handler`() {
+        val nextHandlerCalls = AtomicInteger()
+        val run = exchange(
+            call,
+            onAction = { _, _ -> throw handlerFailure },
+            nextAction = { _, msg ->
+                nextHandlerCalls.incrementAndGet()
+                WampMessage.CallResult(msg.msgId, "{}")
+            }
+        )
+
+        expectThat(run.answers).single().isInternalError()
+        expectThat(run.events).single().get { cause }.isSameInstanceAs(handlerFailure)
+        expectThat(nextHandlerCalls.get()).isEqualTo(0)
+    }
+
+    @Test
+    fun `should neither answer nor swallow a handler failing with a virtual machine error`() {
+        val failure = StackOverflowError("handler failure")
+        val uncaught = CompletableFuture<Throwable>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.complete(e) }
+        val run = try {
+            exchange(call, onAction = { _, _ -> throw failure })
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+
         expectThat(run.answers).isEmpty()
+        expectThat(run.events).single().and {
+            get { category }.isEqualTo(OcppErrorCategory.HANDLER_ERROR)
+            get { errorCode }.isNull()
+            get { cause }.isSameInstanceAs(failure)
+        }
+        // rethrown to the thread's uncaught exception handler; coroutines may hand it a copy of the failure
+        expectThat(uncaught.getNow(null)).isA<StackOverflowError>().get { message }.isEqualTo(failure.message)
     }
 
     @Test
@@ -139,6 +181,10 @@ class OkHttpOcppWampClientErrorListenerTest {
             get { errorDescription }.isEqualTo("No handler found")
         }
 
+    // the CALLERROR the server sends for a failed call too: the failure itself never reaches the peer
+    private fun strikt.api.Assertion.Builder<String>.isInternalError() =
+        isEqualTo("""[4,"msg-1","InternalError","Internal error",{}]""")
+
     private class Run(val answers: List<String>, val events: List<OcppErrorEvent>)
 
     /** Sends [message] to the client from a raw WebSocket server, which can send anything, and collects the answers. */
@@ -146,6 +192,7 @@ class OkHttpOcppWampClientErrorListenerTest {
         message: String,
         errorListener: OcppErrorListener? = OcppErrorListener { },
         onAction: WampOnActionHandler? = null,
+        nextAction: WampOnActionHandler? = null,
         newClient: Boolean = false
     ): Run {
         val events = CopyOnWriteArrayList<OcppErrorEvent>()
@@ -174,6 +221,7 @@ class OkHttpOcppWampClientErrorListenerTest {
         }
         try {
             onAction?.let(client::onAction)
+            nextAction?.let(client::onAction)
             client.connect()
             csms.get(5, TimeUnit.SECONDS).send(WsMessage(message))
             val received = mutableListOf<String>()

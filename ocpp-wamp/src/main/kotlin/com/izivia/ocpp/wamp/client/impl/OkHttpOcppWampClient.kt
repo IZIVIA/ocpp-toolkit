@@ -14,6 +14,7 @@ import com.izivia.ocpp.wamp.client.OcppWampClient
 import com.izivia.ocpp.wamp.client.WampOnActionHandler
 import com.izivia.ocpp.wamp.core.FrameLog
 import com.izivia.ocpp.wamp.core.WampCallManager
+import com.izivia.ocpp.wamp.core.internalErrorFor
 import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.wamp.core.logRef
 import com.izivia.ocpp.utils.redactedForLog
@@ -39,8 +40,13 @@ import javax.net.ssl.HostnameVerifier
  * `kotlinx.coroutines.io.parallelism`). Beyond that, a CALL waits for a thread, and [timeoutInMs] does not count
  * that wait: the server may give up on the CALL before its handler has started.
  *
- * [timeoutInMs] does not interrupt a handler either. Handlers do not suspend, so one that blocks (`Thread.sleep`,
- * a blocking call) holds its thread until it returns, and its answer is sent then.
+ * [timeoutInMs] does not bound a handler either: no timer runs against it. Handlers do not suspend, so one that
+ * blocks (`Thread.sleep`, a blocking call) holds its thread until it returns, and its answer is sent then, however
+ * late.
+ *
+ * A handler that throws is answered with a CALLERROR `InternalError` whose description is `Internal error`, as the
+ * server answers a failed call, and the failure is reported to the [OcppErrorListener] as a `HANDLER_ERROR`. A
+ * [VirtualMachineError] is reported but not answered, and is rethrown.
  *
  * CALLRESULT and CALLERROR messages are handled on the OkHttp reader thread.
  */
@@ -76,6 +82,16 @@ class OkHttpOcppWampClient(
 
     private var wampConnection: WampConnection? = null
 
+    // the listener of the latest connection attempt: the callbacks of any other socket are stale and ignored. It is
+    // compared rather than the socket because OkHttp may call back before newWebSocket returns. Written by the
+    // caller's thread, read by OkHttp's
+    @Volatile
+    private var currentSocketListener: WebSocketListener? = null
+
+    // the socket of the latest connection attempt, cancelled when that attempt times out
+    @Volatile
+    private var currentWebSocket: WebSocket? = null
+
     // the HTTP status answered to the last upgrade request when it was refused, set by OkHttp's thread before the
     // failure is reported
     @Volatile
@@ -99,6 +115,8 @@ class OkHttpOcppWampClient(
                 // upgrade are shown, the cause is kept
                 val failure = t.javaClass.name + handshakeStatus?.let { " - HTTP $it" }.orEmpty()
                 logger.error("[$debugContext] error when connecting - $failure")
+                // a handshake that completes later must not open a connection the caller is told failed
+                cancelCurrentWebSocket()
                 // covers both a failure reported by OkHttp and the timeout, before the cleanup drops the listener
                 connectionListener?.onConnectionFailure(t)
                 cleanupStateOnClose()
@@ -112,6 +130,13 @@ class OkHttpOcppWampClient(
         connectionState = ConnectionState.DISCONNECTING
         wampConnection?.close(NORMAL_CLOSURE_STATUS, "close")
         cleanupStateOnClose()
+    }
+
+    private fun cancelCurrentWebSocket() {
+        // forgotten first, so that the failure OkHttp reports for the cancelled socket is ignored as stale
+        currentSocketListener = null
+        currentWebSocket?.cancel()
+        currentWebSocket = null
     }
 
     private fun cleanupStateOnClose() {
@@ -157,82 +182,97 @@ class OkHttpOcppWampClient(
         connectionState = ConnectionState.CONNECTING
         handshakeStatus = null
 
-        socketOkHttpClient.newWebSocket(
-            Request.Builder().url(serverUri.toString())
-                .header("Sec-WebSocket-Protocol", ocppVersion.subprotocol)
-                .run {
-                    headers
-                        .filter { header -> header.second != null }
-                        .foldRight(this) { header, acc ->
-                            acc.header(header.first, header.second!!)
-                        }
-                }
-                .build(),
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onConnectedTo(webSocket)
-                    listener.onConnected()
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    onMessage(text)
-                }
-
-                override fun onClosing(closingWebSocket: WebSocket, code: Int, reason: String) {
-                    val loggableReason = reason.escapedForLog()
-                    logger.warn("[$ocppId] web socket closing $code $loggableReason - state = $connectionState")
-                    if (code == CLEANUP_CLOSURE_STATUS) {
-                        logger.info("[$ocppId] connection closed to $loggableServerUri due to reconnection")
-                        closingWebSocket.closeSafely(code, reason)
-                        return
+        val request = Request.Builder().url(serverUri.toString())
+            .header("Sec-WebSocket-Protocol", ocppVersion.subprotocol)
+            .run {
+                headers
+                    .filter { header -> header.second != null }
+                    .foldRight(this) { header, acc ->
+                        acc.header(header.first, header.second!!)
                     }
+            }
+            .build()
+        val socketListener = object : WebSocketListener() {
+            // a socket whose attempt timed out, or that a later attempt replaced, must neither change the
+            // state of the current one nor notify its listener
+            private fun isStale(callback: String): Boolean =
+                (this !== currentSocketListener).also { stale ->
+                    if (stale) logger.info("[$ocppId] $callback of a stale web socket ignored")
+                }
 
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (isStale("opening")) {
+                    webSocket.cancel()
+                    return
+                }
+                onConnectedTo(webSocket)
+                listener.onConnected()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                onMessage(text)
+            }
+
+            override fun onClosing(closingWebSocket: WebSocket, code: Int, reason: String) {
+                val loggableReason = reason.escapedForLog()
+                logger.warn("[$ocppId] web socket closing $code $loggableReason - state = $connectionState")
+                if (code == CLEANUP_CLOSURE_STATUS) {
+                    logger.info("[$ocppId] connection closed to $loggableServerUri due to reconnection")
                     closingWebSocket.closeSafely(code, reason)
-                    val previousState = connectionState
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                    val closed = IOException("[$debugContext] websocket closed: code=$code; reason=$loggableReason")
-                    when (previousState) {
-                        ConnectionState.CONNECTING -> listener.onConnectionFailure(closed)
-                        else -> listener.onConnectionLost(closed)
-                    }
+                    return
                 }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    logger.info(
-                        "[$ocppId] connection closed to $loggableServerUri - code=$code; reason=${reason.escapedForLog()}"
-                    )
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    val previousState = connectionState
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                    // the failure message may quote the server's answer: only its class is logged
-                    val failure = t.javaClass.name
-                    if (previousState == ConnectionState.CONNECTING) {
-                        if (t is ConnectException) {
-                            logger.warn("[$ocppId] web socket failed to connect to $loggableServerUri: $failure")
-                        } else {
-                            logger.warn(
-                                "[$ocppId] web socket connection failure to $loggableServerUri: $failure",
-                                t.redactedForLog()
-                            )
-                        }
-                        handshakeStatus = response?.code
-                        listener.onConnectionFailure(t)
-                    } else {
-                        logger.warn(
-                            "[$ocppId] web socket failure with connection to $loggableServerUri: $failure",
-                            t.redactedForLog()
-                        )
-                        listener.onConnectionLost(t)
-                    }
+                closingWebSocket.closeSafely(code, reason)
+                if (isStale("closing")) return
+                val previousState = connectionState
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+                val closed = IOException("[$debugContext] websocket closed: code=$code; reason=$loggableReason")
+                when (previousState) {
+                    ConnectionState.CONNECTING -> listener.onConnectionFailure(closed)
+                    else -> listener.onConnectionLost(closed)
                 }
             }
-        )
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                logger.info(
+                    "[$ocppId] connection closed to $loggableServerUri - code=$code; reason=${reason.escapedForLog()}"
+                )
+                if (isStale("close")) return
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (isStale("failure")) return
+                val previousState = connectionState
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+                // the failure message may quote the server's answer: only its class is logged
+                val failure = t.javaClass.name
+                if (previousState == ConnectionState.CONNECTING) {
+                    if (t is ConnectException) {
+                        logger.warn("[$ocppId] web socket failed to connect to $loggableServerUri: $failure")
+                    } else {
+                        logger.warn(
+                            "[$ocppId] web socket connection failure to $loggableServerUri: $failure",
+                            t.redactedForLog()
+                        )
+                    }
+                    handshakeStatus = response?.code
+                    listener.onConnectionFailure(t)
+                } else {
+                    logger.warn(
+                        "[$ocppId] web socket failure with connection to $loggableServerUri: $failure",
+                        t.redactedForLog()
+                    )
+                    listener.onConnectionLost(t)
+                }
+            }
+        }
+        // set before the socket is created, since OkHttp may call back before newWebSocket returns
+        currentSocketListener = socketListener
+        currentWebSocket = socketOkHttpClient.newWebSocket(request, socketListener)
     }
 
     private fun onMessage(text: String) {
@@ -255,60 +295,60 @@ class OkHttpOcppWampClient(
                 // call handlers block their thread, so they run on the elastic pool meant for blocking work
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        withTimeout(timeoutInMs) {
-                            // incoming call
-                            logger.info("[$ocppId] [IN][CALL][REQ] <- ${msg.logRef()} length=${text.length}")
-                            val r = try {
-                                handlers.asSequence()
-                                    // use sequence to avoid greedy mapping, to find the first handler with non null result
-                                    .map { it(WampMessageMeta(ocppVersion, ocppId), msg) }
-                                    .filterNotNull()
-                                    .firstOrNull()
-                                    ?: WampMessage.CallError(
-                                        msg.msgId,
-                                        MessageErrorCode.INTERNAL_ERROR,
-                                        "No handler found",
-                                        "{}"
-                                    ).also {
-                                        errorListener?.notifySafely(
-                                            errorEvent(
-                                                OcppErrorCategory.UNHANDLED_ACTION,
-                                                msg,
-                                                MessageErrorCode.INTERNAL_ERROR
-                                            )
+                        // incoming call
+                        logger.info("[$ocppId] [IN][CALL][REQ] <- ${msg.logRef()} length=${text.length}")
+                        val r = try {
+                            handlers.asSequence()
+                                // use sequence to avoid greedy mapping, to find the first handler with non null result
+                                .map { it(WampMessageMeta(ocppVersion, ocppId), msg) }
+                                .filterNotNull()
+                                .firstOrNull()
+                                ?: WampMessage.CallError(
+                                    msg.msgId,
+                                    MessageErrorCode.INTERNAL_ERROR,
+                                    "No handler found",
+                                    "{}"
+                                ).also {
+                                    errorListener?.notifySafely(
+                                        errorEvent(
+                                            OcppErrorCategory.UNHANDLED_ACTION,
+                                            msg,
+                                            MessageErrorCode.INTERNAL_ERROR
                                         )
-                                    }
-                            } catch (t: Throwable) {
-                                // reported only, then rethrown: nothing is answered, as before (pinned by
-                                // OkHttpOcppWampClientErrorListenerTest). Throwable on purpose, as on the
-                                // server: a handler failing with an Error is still a handler failure. WebsocketClient
-                                // answers the exceptions of its handlers, so only their Errors get here.
+                                    )
+                                }
+                        } catch (t: Throwable) {
+                            // Throwable on purpose, as on the server: a handler failing with an Error is still a
+                            // handler failure. A cancellation too: this scope is never cancelled, so it can only
+                            // come from the handler. WebsocketClient answers the exceptions of its handlers itself.
+                            if (t is VirtualMachineError) {
+                                // not answered, as on the server: the JVM may be unable to go on
                                 errorListener?.notifySafely(
                                     errorEvent(OcppErrorCategory.HANDLER_ERROR, msg, cause = t)
                                 )
                                 throw t
                             }
-                            val json = r.toJson()
-                            logger.info("[$ocppId] [IN][CALL][RESP] -> ${r.logRef()} length=${json.length}")
-                            FrameLog.outbound("[$ocppId]", json)
-                            wampConnection?.websocket?.send(json)
+                            // answered, so that the server is not left waiting for its own timeout
+                            errorListener?.notifySafely(
+                                errorEvent(OcppErrorCategory.HANDLER_ERROR, msg, MessageErrorCode.INTERNAL_ERROR, t)
+                            )
+                            // logged without its message, which may quote the payload: without a listener, this log
+                            // is the only place the failing code line can reach
+                            logger.warn(
+                                "[$ocppId] ${msg.logRef()} call failed (${OcppErrorCategory.HANDLER_ERROR})" +
+                                    " - answered InternalError: ${t.javaClass.name}",
+                                t.redactedForLog()
+                            )
+                            internalErrorFor(msg.msgId)
                         }
-                    } catch (e: TimeoutCancellationException) {
-                        logger.error("[$ocppId] timeout during call handling of ${msg.logRef()}")
-                        val json = WampMessage.CallError(
-                            msg.msgId,
-                            MessageErrorCode.INTERNAL_ERROR,
-                            "Timeout during call handling",
-                            "{}"
-                        ).toJson()
+                        val json = r.toJson()
+                        logger.info("[$ocppId] [IN][CALL][RESP] -> ${r.logRef()} length=${json.length}")
                         FrameLog.outbound("[$ocppId]", json)
                         wampConnection?.websocket?.send(json)
                     } catch (e: Throwable) {
                         // logged here rather than by the uncaught exception handler, which prints the message: it
                         // may quote the payload. An error such as NotImplementedError too, but not a failure of the
-                        // virtual machine. A cancellation too: this scope is never cancelled, so it can only come
-                        // from the handler, and rethrowing it would drop it without a log. Nothing is answered, as
-                        // before.
+                        // virtual machine. Nothing is answered: the answer itself failed.
                         if (e is VirtualMachineError) throw e
                         logger.error("[$ocppId] ${msg.logRef()} call failed: ${e.javaClass.name}", e.redactedForLog())
                     }
