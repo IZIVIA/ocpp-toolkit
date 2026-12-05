@@ -21,7 +21,8 @@ class OcppWampServerSettingsJavaTest {
         assertEquals(30_000L, settings.getTimeoutInMs());
         assertEquals(DEFAULT_MAX_CONCURRENT_CALLS, settings.getMaxConcurrentCalls());
         assertEquals(DEFAULT_MAX_QUEUED_CALLS, settings.getMaxQueuedCalls());
-        assertEquals(DEFAULT_MAX_CALLS_PER_STATION, settings.getMaxCallsPerStation());         assertPingDisabled(settings);
+        assertEquals(DEFAULT_MAX_CALLS_PER_STATION, settings.getMaxCallsPerStation());
+        assertPingDisabled(settings);
     }
 
     @Test
@@ -31,7 +32,8 @@ class OcppWampServerSettingsJavaTest {
         assertEquals(5_000L, settings.getTimeoutInMs());
         assertEquals(DEFAULT_MAX_CONCURRENT_CALLS, settings.getMaxConcurrentCalls());
         assertEquals(DEFAULT_MAX_QUEUED_CALLS, settings.getMaxQueuedCalls());
-        assertEquals(DEFAULT_MAX_CALLS_PER_STATION, settings.getMaxCallsPerStation());         assertPingDisabled(settings);
+        assertEquals(DEFAULT_MAX_CALLS_PER_STATION, settings.getMaxCallsPerStation());
+        assertPingDisabled(settings);
     }
 
     @Test

@@ -523,10 +523,6 @@ class OcppWampServerAppConnectionsTest {
         }
     }
 
-    /**
-     * Receives a pong in another thread whose handler blocks until the returned function is called, which then
-     * waits for that thread to end.
-     */
     @Test
     fun `should not ping by default`() {
         val socket = connect("CS1")
@@ -685,6 +681,44 @@ class OcppWampServerAppConnectionsTest {
         expectThat(socket.get().pendingTasks).isEqualTo(0)
     }
 
+    @Test
+    fun `should keep a connection whose socket cannot ping when the server pings`() {
+        // like the http4k socket of a connection without subprotocol: no Ping, no timer
+        val socket = object : PushPullAdaptingWebSocket() {
+            @Volatile
+            var closed = false
+
+            override fun send(message: WsMessage) {}
+
+            override fun close(status: WsStatus) {
+                closed = true
+            }
+        }
+
+        expectCatching {
+            pingRouting(Request(GET, "/ws/CS1").header("Sec-WebSocket-Protocol", "ocpp1.6")).consumer(socket)
+        }.isSuccess()
+
+        expectThat(connectEvents).containsExactly("CS1")
+        expectThat(socket.closed).isFalse()
+        expectThat(closeEvents).isEmpty()
+    }
+
+    @Test
+    fun `should close a silent connection after an interval when the pong timeout is zero`() {
+        val pingApp = newApp(OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 0))
+        val socket = connect("CS1", pingApp.newRoutingHandler())
+
+        socket.advanceBy(1_000)
+        expectThat(socket.sentPings).isEqualTo(1)
+        socket.advanceBy(999)
+        expectThat(socket.closedWith).isNull()
+        socket.advanceBy(1)
+
+        expectThat(socket.closedWith).isNotNull().get { code }.isEqualTo(1001)
+        expectThat(closeEvents).containsExactly("CS1")
+    }
+
     /** A handler whose every call signals [entered], then blocks until [released] before answering. */
     private fun blockingHandler(entered: CountDownLatch, released: CountDownLatch) = object : OcppWampServerHandler {
         override fun accept(ocppId: String) = true
@@ -705,6 +739,10 @@ class OcppWampServerAppConnectionsTest {
         }
     }
 
+    /**
+     * Receives a pong in another thread whose handler blocks until the returned function is called, which then
+     * waits for that thread to end.
+     */
     private fun blockNextPong(receivePong: () -> Unit): () -> Unit {
         val started = CountDownLatch(1)
         val released = CountDownLatch(1)
