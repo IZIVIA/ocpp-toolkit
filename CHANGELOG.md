@@ -54,6 +54,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-wamp`, `toolkit`: `stop()` of the toolkit's `Undertow` server, and `CSMS.stop()` with it, no longer waits for good on a dispatched admission callback that hangs on Undertow's worker pool. It waits up to the new `shutdownTimeout` of `Undertow` (5 s by default, `Undertow.DEFAULT_SHUTDOWN_TIMEOUT`), then interrupts whatever still runs on that pool, the hung callback and any HTTP or SOAP request in flight alike, and returns; the station is never upgraded. Set the bound as the `shutdownTimeout` parameter of `Undertow`, `OcppWampServer.asServer` or `CSMS`, or in `CSMSSettings` (#187)
 - `ocpp-transport-websocket`: `WebsocketServer` evaluates a station's `acceptConnection` once per handshake instead of once per action (#178)
 - `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
 - `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
