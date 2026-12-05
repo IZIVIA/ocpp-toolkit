@@ -76,6 +76,16 @@ class OkHttpOcppWampClient(
 
     private var wampConnection: WampConnection? = null
 
+    // the listener of the latest connection attempt: the callbacks of any other socket are stale and ignored. It is
+    // compared rather than the socket because OkHttp may call back before newWebSocket returns. Written by the
+    // caller's thread, read by OkHttp's
+    @Volatile
+    private var currentSocketListener: WebSocketListener? = null
+
+    // the socket of the latest connection attempt, cancelled when that attempt times out
+    @Volatile
+    private var currentWebSocket: WebSocket? = null
+
     // the HTTP status answered to the last upgrade request when it was refused, set by OkHttp's thread before the
     // failure is reported
     @Volatile
@@ -99,6 +109,8 @@ class OkHttpOcppWampClient(
                 // upgrade are shown, the cause is kept
                 val failure = t.javaClass.name + handshakeStatus?.let { " - HTTP $it" }.orEmpty()
                 logger.error("[$debugContext] error when connecting - $failure")
+                // a handshake that completes later must not open a connection the caller is told failed
+                cancelCurrentWebSocket()
                 // covers both a failure reported by OkHttp and the timeout, before the cleanup drops the listener
                 connectionListener?.onConnectionFailure(t)
                 cleanupStateOnClose()
@@ -112,6 +124,13 @@ class OkHttpOcppWampClient(
         connectionState = ConnectionState.DISCONNECTING
         wampConnection?.close(NORMAL_CLOSURE_STATUS, "close")
         cleanupStateOnClose()
+    }
+
+    private fun cancelCurrentWebSocket() {
+        // forgotten first, so that the failure OkHttp reports for the cancelled socket is ignored as stale
+        currentSocketListener = null
+        currentWebSocket?.cancel()
+        currentWebSocket = null
     }
 
     private fun cleanupStateOnClose() {
@@ -157,82 +176,97 @@ class OkHttpOcppWampClient(
         connectionState = ConnectionState.CONNECTING
         handshakeStatus = null
 
-        socketOkHttpClient.newWebSocket(
-            Request.Builder().url(serverUri.toString())
-                .header("Sec-WebSocket-Protocol", ocppVersion.subprotocol)
-                .run {
-                    headers
-                        .filter { header -> header.second != null }
-                        .foldRight(this) { header, acc ->
-                            acc.header(header.first, header.second!!)
-                        }
-                }
-                .build(),
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onConnectedTo(webSocket)
-                    listener.onConnected()
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    onMessage(text)
-                }
-
-                override fun onClosing(closingWebSocket: WebSocket, code: Int, reason: String) {
-                    val loggableReason = reason.escapedForLog()
-                    logger.warn("[$ocppId] web socket closing $code $loggableReason - state = $connectionState")
-                    if (code == CLEANUP_CLOSURE_STATUS) {
-                        logger.info("[$ocppId] connection closed to $loggableServerUri due to reconnection")
-                        closingWebSocket.closeSafely(code, reason)
-                        return
+        val request = Request.Builder().url(serverUri.toString())
+            .header("Sec-WebSocket-Protocol", ocppVersion.subprotocol)
+            .run {
+                headers
+                    .filter { header -> header.second != null }
+                    .foldRight(this) { header, acc ->
+                        acc.header(header.first, header.second!!)
                     }
+            }
+            .build()
+        val socketListener = object : WebSocketListener() {
+            // a socket whose attempt timed out, or that a later attempt replaced, must neither change the
+            // state of the current one nor notify its listener
+            private fun isStale(callback: String): Boolean =
+                (this !== currentSocketListener).also { stale ->
+                    if (stale) logger.info("[$ocppId] $callback of a stale web socket ignored")
+                }
 
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (isStale("opening")) {
+                    webSocket.cancel()
+                    return
+                }
+                onConnectedTo(webSocket)
+                listener.onConnected()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                onMessage(text)
+            }
+
+            override fun onClosing(closingWebSocket: WebSocket, code: Int, reason: String) {
+                val loggableReason = reason.escapedForLog()
+                logger.warn("[$ocppId] web socket closing $code $loggableReason - state = $connectionState")
+                if (code == CLEANUP_CLOSURE_STATUS) {
+                    logger.info("[$ocppId] connection closed to $loggableServerUri due to reconnection")
                     closingWebSocket.closeSafely(code, reason)
-                    val previousState = connectionState
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                    val closed = IOException("[$debugContext] websocket closed: code=$code; reason=$loggableReason")
-                    when (previousState) {
-                        ConnectionState.CONNECTING -> listener.onConnectionFailure(closed)
-                        else -> listener.onConnectionLost(closed)
-                    }
+                    return
                 }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    logger.info(
-                        "[$ocppId] connection closed to $loggableServerUri - code=$code; reason=${reason.escapedForLog()}"
-                    )
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    val previousState = connectionState
-                    connectionState = ConnectionState.DISCONNECTED
-                    wampConnection = null
-                    // the failure message may quote the server's answer: only its class is logged
-                    val failure = t.javaClass.name
-                    if (previousState == ConnectionState.CONNECTING) {
-                        if (t is ConnectException) {
-                            logger.warn("[$ocppId] web socket failed to connect to $loggableServerUri: $failure")
-                        } else {
-                            logger.warn(
-                                "[$ocppId] web socket connection failure to $loggableServerUri: $failure",
-                                t.redactedForLog()
-                            )
-                        }
-                        handshakeStatus = response?.code
-                        listener.onConnectionFailure(t)
-                    } else {
-                        logger.warn(
-                            "[$ocppId] web socket failure with connection to $loggableServerUri: $failure",
-                            t.redactedForLog()
-                        )
-                        listener.onConnectionLost(t)
-                    }
+                closingWebSocket.closeSafely(code, reason)
+                if (isStale("closing")) return
+                val previousState = connectionState
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+                val closed = IOException("[$debugContext] websocket closed: code=$code; reason=$loggableReason")
+                when (previousState) {
+                    ConnectionState.CONNECTING -> listener.onConnectionFailure(closed)
+                    else -> listener.onConnectionLost(closed)
                 }
             }
-        )
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                logger.info(
+                    "[$ocppId] connection closed to $loggableServerUri - code=$code; reason=${reason.escapedForLog()}"
+                )
+                if (isStale("close")) return
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (isStale("failure")) return
+                val previousState = connectionState
+                connectionState = ConnectionState.DISCONNECTED
+                wampConnection = null
+                // the failure message may quote the server's answer: only its class is logged
+                val failure = t.javaClass.name
+                if (previousState == ConnectionState.CONNECTING) {
+                    if (t is ConnectException) {
+                        logger.warn("[$ocppId] web socket failed to connect to $loggableServerUri: $failure")
+                    } else {
+                        logger.warn(
+                            "[$ocppId] web socket connection failure to $loggableServerUri: $failure",
+                            t.redactedForLog()
+                        )
+                    }
+                    handshakeStatus = response?.code
+                    listener.onConnectionFailure(t)
+                } else {
+                    logger.warn(
+                        "[$ocppId] web socket failure with connection to $loggableServerUri: $failure",
+                        t.redactedForLog()
+                    )
+                    listener.onConnectionLost(t)
+                }
+            }
+        }
+        // set before the socket is created, since OkHttp may call back before newWebSocket returns
+        currentSocketListener = socketListener
+        currentWebSocket = socketOkHttpClient.newWebSocket(request, socketListener)
     }
 
     private fun onMessage(text: String) {

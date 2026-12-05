@@ -53,6 +53,7 @@ Each version `x.y.z` is published to Maven Central under the `com.izivia` group 
 
 ### Fixed
 
+- `ocpp-wamp`: when `OkHttpOcppWampClient.connect()` times out, the WebSocket still being opened is cancelled, so a handshake the server answers late no longer leaves the client connected after it reported the failure, nor makes the next auto-reconnect attempt fail with `can't async connect … when connection state is CONNECTED`. A socket replaced by a later attempt no longer resets that attempt's state nor reports it as lost (#162)
 - `ocpp-transport-websocket`: `WebsocketServer` evaluates a station's `acceptConnection` once per handshake instead of once per action (#178)
 - `ocpp-wamp`: an exception thrown by the WebSocket close listener no longer escapes the socket callback of `OcppWampServer` (#177)
 - `ocpp-wamp`, `ocpp-transport-websocket`, `ocpp-transport-soap`, `utils`, API adapters: the default logs no longer contain raw frames, payloads, credentials or exception messages; raw frames only go to the `com.izivia.ocpp.wamp.frames` logger at TRACE (#176)
