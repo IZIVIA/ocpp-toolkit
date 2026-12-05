@@ -618,9 +618,10 @@ With `ocpp-wamp`, pass it to `OcppWampServer.asServer(port, admission)`. With `t
 - An admission keeps its slot until its callbacks return, not until its timeout. A callback that hangs keeps its slot,
   so once all slots are taken every handshake gets the 503. Give the authorizer's own I/O, such as a database query, a
   timeout of its own.
-- With Undertow's worker pool, a callback that hangs also keeps the server's `stop()` waiting, up to the
-  `shutdownTimeout` of `Undertow` (5 s by default, `Undertow.DEFAULT_SHUTDOWN_TIMEOUT`; `CSMS` and
-  `OcppWampServer.asServer` use the default). Past it, Undertow shuts its worker pool down at once and `stop()`
+- With Undertow's worker pool, a callback that hangs also keeps the server's `stop()` waiting, up to its
+  `shutdownTimeout` (5 s by default, `Undertow.DEFAULT_SHUTDOWN_TIMEOUT`, at least 1 ms). Set it as the
+  `shutdownTimeout` parameter of `Undertow`, `OcppWampServer.asServer` or `CSMS`, or in `CSMSSettings`; with `CSMS`
+  it applies to the server of each port. Past it, Undertow shuts its worker pool down at once and `stop()`
   returns: the thread running the callback is interrupted, and its handshake is never upgraded. Every other task still
   on that pool is interrupted too, a SOAP request in flight included; `CSMS.stop()` only reaches this point once its
   transports have drained. An executor you pass is not affected: `stop()` neither waits for it nor interrupts it.
@@ -636,8 +637,9 @@ With `ocpp-wamp`, pass it to `OcppWampServer.asServer(port, admission)`. With `t
   shutdown began may still be upgraded (101); the transport then closes the WebSocket at once (close code 1000), with
   no connect nor close event.
 
-`CSMSSettings` and `CSMS` keep their earlier constructors for compiled code, but code calling the `copy` function of
-`CSMSSettings` must be recompiled: its signature changes with the new parameter.
+`CSMSSettings` and `CSMS` keep their earlier constructors for compiled code, and `OcppWampServer.asServer` its earlier
+signatures, but code calling the `copy` function of `CSMSSettings` must be recompiled: its signature changes with the
+new `admission` and `shutdownTimeout` parameters.
 
 ## Observing OCPP errors
 

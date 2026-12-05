@@ -16,6 +16,7 @@ import org.http4k.routing.websockets
 import org.http4k.core.PolyHandler
 import org.http4k.server.asServer
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import com.izivia.ocpp.core20.CSMSOperations as CSMSOperations20
 import com.izivia.ocpp.core20.ChargePointOperations as ChargePointOperations20
 import com.izivia.ocpp.core20.impl.RealCSMSOperations as RealCSMSOperations20
@@ -38,13 +39,29 @@ import com.izivia.ocpp.security16.SecurityChargePointOperations as SecurityCharg
  * @param admission where the admission of a WebSocket charging station (its authorizer and the selection of the
  * handler accepting it) runs, on every port: on the I/O thread by default, see [AdmissionExecution]. Each port has
  * its own server, so a [AdmissionExecution.Dispatched] bound applies to each port separately. SOAP ignores it.
+ * @param shutdownTimeout how long [stop] waits, for the server of each port, for the tasks still running on Undertow's
+ * worker pool, at least 1 ms, see [Undertow.shutdownTimeout]. With a transport, a shorter one throws an
+ * [IllegalArgumentException] here, when the servers are built.
  */
 class CSMS(
     transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
     csmsApis: Set<CSMSCallbacks>,
     fn: (String) -> ChargingStationConfig,
     admission: AdmissionExecution = AdmissionExecution.Inline,
+    shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
 ) {
+    /**
+     * A CSMS whose [stop] waits up to [Undertow.DEFAULT_SHUTDOWN_TIMEOUT] for the worker pool of each server: the
+     * constructor of the releases before the shutdown timeout, kept for the Java and compiled callers.
+     */
+    // its default value keeps the synthetic constructor the callers compiled against the previous releases use
+    constructor(
+        transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
+        csmsApis: Set<CSMSCallbacks>,
+        fn: (String) -> ChargingStationConfig,
+        admission: AdmissionExecution = AdmissionExecution.Inline,
+    ) : this(transports, csmsApis, fn, admission, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
+
     /**
      * A CSMS whose WebSocket admission runs on the I/O thread: the constructor of the releases before the admission,
      * kept for the Java and compiled callers.
@@ -53,7 +70,7 @@ class CSMS(
         transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
         csmsApis: Set<CSMSCallbacks>,
         fn: (String) -> ChargingStationConfig,
-    ) : this(transports, csmsApis, fn, AdmissionExecution.Inline)
+    ) : this(transports, csmsApis, fn, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
     companion object {
         private val logger = LoggerFactory.getLogger(CSMS::class.java)
@@ -123,6 +140,7 @@ class CSMS(
                     },
                     wsSubprotocols = wsServerConfigs.flatMap { c -> c.first.wsSubprotocols }.toSet(),
                     admission = admission,
+                    shutdownTimeout = shutdownTimeout,
                 )
             ) to wsServerConfigs.flatMap { it.second } + soapServerConfigs.flatMap { it.second }
         }

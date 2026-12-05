@@ -11,6 +11,7 @@ import com.izivia.ocpp.transport.OcppVersion
 import com.izivia.ocpp.wamp.server.ConnectionAuthorizer
 import com.izivia.ocpp.wamp.server.impl.AdmissionExecution
 import com.izivia.ocpp.wamp.server.impl.EventsListeners
+import com.izivia.ocpp.wamp.server.impl.Undertow
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -148,9 +149,12 @@ class CSMSDispatchedAdmissionTest {
     }
 
     @Test
-    fun `authorization hanging on the worker pool keeps CSMS stop waiting only until the default shutdown timeout`() {
+    fun `authorization hanging on the worker pool keeps CSMS stop waiting only until the shutdown timeout`() {
         // no executor: the authorization runs on Undertow's worker pool, which stop() waits for
-        val server = csms(AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)))
+        val server = csms(
+            AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)),
+            shutdownTimeout = Duration.ofSeconds(1),
+        )
         server.start()
 
         try {
@@ -158,7 +162,8 @@ class CSMSDispatchedAdmissionTest {
             awaitOrFail(entered, "authorization of HUNG started")
 
             // the authorization of HUNG never returns by itself: an unbounded stop() would wait for good
-            assertTimeoutPreemptively(Duration.ofSeconds(9), { server.stop() }, "CSMS.stop() within 5 s and a margin")
+            // within the 1 s of CSMSSettings and a margin, below the 5 s of Undertow.DEFAULT_SHUTDOWN_TIMEOUT
+            assertTimeoutPreemptively(Duration.ofSeconds(4), { server.stop() }, "CSMS.stop() within 1 s and a margin")
 
             expect {
                 that(interrupted.await(5, SECONDS)).describedAs("authorization of HUNG interrupted").isTrue()
@@ -171,7 +176,10 @@ class CSMSDispatchedAdmissionTest {
         }
     }
 
-    private fun csms(admission: AdmissionExecution): CSMS =
+    private fun csms(
+        admission: AdmissionExecution,
+        shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
+    ): CSMS =
         ApiFactory.csmsOcppServer(
             csmsSettings = CSMSSettings(
                 listOf(
@@ -187,7 +195,8 @@ class CSMSDispatchedAdmissionTest {
                         authorizer = slowAuthorizer
                     )
                 ),
-                admission = admission
+                admission = admission,
+                shutdownTimeout = shutdownTimeout,
             ),
             csmsApiCallbacks = listOf(mockk<ChargePointOperations>(relaxed = true)),
             fn = { ChargingStationConfig(acceptConnection = true, soapUrl = null) }
