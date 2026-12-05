@@ -693,7 +693,9 @@ station's own id.
 Over WebSocket, a call whose handler throws, whose response cannot be serialized, or that the calls executor does not
 run is answered with `[4,"<messageId>","InternalError","Internal error",{}]`, so that the charging station does not wait
 for its timeout before its next call. The answer never carries the exception: the listener receives it as `cause`. A
-response that fails while being sent is not answered again.
+response that fails while being sent is not answered again. A charging station answers a call whose handler throws
+the same way, so that the CSMS does not wait for its own timeout. On both sides, a `VirtualMachineError` is reported
+but not answered.
 
 Each failure produces one event. Only `category` is always set: a message that cannot be parsed has no `messageId` nor
 `action`, for instance. A network failure is not an event: a charging station that disconnects, even while a response
@@ -703,8 +705,8 @@ is being sent to it, is already reported to `onWsCloseHandler`.
   and ignored.
 - It is called concurrently, possibly on the server's I/O thread, and must not block: a blocked call delays every
   charging station served by that thread. On a charging station, it runs before the answer to the CSMS is sent: a
-  blocked call delays that answer, and the client's call timeout does not interrupt it. Hand the event off to your own
-  executor.
+  blocked call delays that answer. The client's call timeout bounds neither the listener nor the handler: an answer
+  that comes after it is still sent. Hand the event off to your own executor.
 - On a CSMS, `ocppId` and `action` come from the charging station and are not validated. Bound them before using them
   as a metric dimension, and do not trust them as an identity. On a charging station, `action` is not validated either:
   over SOAP, anyone who reaches its callback port can send it, and every POST that no handler answers produces an event.

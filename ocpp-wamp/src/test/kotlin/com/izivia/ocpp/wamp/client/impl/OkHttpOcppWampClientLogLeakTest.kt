@@ -30,9 +30,9 @@ import strikt.api.expectThat
 import strikt.api.expectThrows
 import strikt.assertions.all
 import strikt.assertions.contains
+import strikt.assertions.isEqualTo
 import strikt.assertions.isNotEmpty
 import strikt.assertions.isNotNull
-import strikt.assertions.isNull
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -99,7 +99,7 @@ class OkHttpOcppWampClientLogLeakTest {
     }
 
     @Test
-    fun `a handler failing with an error is logged without its message and answers nothing`() = withLogs { logs ->
+    fun `a handler failing with an error is logged without its message and answered`() = withLogs { logs ->
         val sentinel = sentinel()
         withPeer { peer ->
             withClient(peer, { _, _ -> TODO(sentinel) }) {
@@ -109,7 +109,9 @@ class OkHttpOcppWampClientLogLeakTest {
                         it.formattedMessage.contains(NotImplementedError::class.java.name) &&
                         it.throwableProxy != null
                 }
-                expectThat(peer.received.poll(200, TimeUnit.MILLISECONDS)).isNull()
+                // the answer never carries the failure, so the sentinel cannot reach the peer either
+                expectThat(peer.received.poll(5, TimeUnit.SECONDS))
+                    .isEqualTo("""[4,"m-todo","InternalError","Internal error",{}]""")
             }
         }
         logs.expectNoLeak(sentinel)

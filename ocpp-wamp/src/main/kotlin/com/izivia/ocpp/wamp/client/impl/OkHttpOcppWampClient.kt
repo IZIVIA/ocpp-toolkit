@@ -14,6 +14,7 @@ import com.izivia.ocpp.wamp.client.OcppWampClient
 import com.izivia.ocpp.wamp.client.WampOnActionHandler
 import com.izivia.ocpp.wamp.core.FrameLog
 import com.izivia.ocpp.wamp.core.WampCallManager
+import com.izivia.ocpp.wamp.core.internalErrorFor
 import com.izivia.ocpp.utils.escapedForLog
 import com.izivia.ocpp.wamp.core.logRef
 import com.izivia.ocpp.utils.redactedForLog
@@ -39,8 +40,13 @@ import javax.net.ssl.HostnameVerifier
  * `kotlinx.coroutines.io.parallelism`). Beyond that, a CALL waits for a thread, and [timeoutInMs] does not count
  * that wait: the server may give up on the CALL before its handler has started.
  *
- * [timeoutInMs] does not interrupt a handler either. Handlers do not suspend, so one that blocks (`Thread.sleep`,
- * a blocking call) holds its thread until it returns, and its answer is sent then.
+ * [timeoutInMs] does not bound a handler either: no timer runs against it. Handlers do not suspend, so one that
+ * blocks (`Thread.sleep`, a blocking call) holds its thread until it returns, and its answer is sent then, however
+ * late.
+ *
+ * A handler that throws is answered with a CALLERROR `InternalError` whose description is `Internal error`, as the
+ * server answers a failed call, and the failure is reported to the [OcppErrorListener] as a `HANDLER_ERROR`. A
+ * [VirtualMachineError] is reported but not answered, and is rethrown.
  *
  * CALLRESULT and CALLERROR messages are handled on the OkHttp reader thread.
  */
@@ -289,60 +295,60 @@ class OkHttpOcppWampClient(
                 // call handlers block their thread, so they run on the elastic pool meant for blocking work
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        withTimeout(timeoutInMs) {
-                            // incoming call
-                            logger.info("[$ocppId] [IN][CALL][REQ] <- ${msg.logRef()} length=${text.length}")
-                            val r = try {
-                                handlers.asSequence()
-                                    // use sequence to avoid greedy mapping, to find the first handler with non null result
-                                    .map { it(WampMessageMeta(ocppVersion, ocppId), msg) }
-                                    .filterNotNull()
-                                    .firstOrNull()
-                                    ?: WampMessage.CallError(
-                                        msg.msgId,
-                                        MessageErrorCode.INTERNAL_ERROR,
-                                        "No handler found",
-                                        "{}"
-                                    ).also {
-                                        errorListener?.notifySafely(
-                                            errorEvent(
-                                                OcppErrorCategory.UNHANDLED_ACTION,
-                                                msg,
-                                                MessageErrorCode.INTERNAL_ERROR
-                                            )
+                        // incoming call
+                        logger.info("[$ocppId] [IN][CALL][REQ] <- ${msg.logRef()} length=${text.length}")
+                        val r = try {
+                            handlers.asSequence()
+                                // use sequence to avoid greedy mapping, to find the first handler with non null result
+                                .map { it(WampMessageMeta(ocppVersion, ocppId), msg) }
+                                .filterNotNull()
+                                .firstOrNull()
+                                ?: WampMessage.CallError(
+                                    msg.msgId,
+                                    MessageErrorCode.INTERNAL_ERROR,
+                                    "No handler found",
+                                    "{}"
+                                ).also {
+                                    errorListener?.notifySafely(
+                                        errorEvent(
+                                            OcppErrorCategory.UNHANDLED_ACTION,
+                                            msg,
+                                            MessageErrorCode.INTERNAL_ERROR
                                         )
-                                    }
-                            } catch (t: Throwable) {
-                                // reported only, then rethrown: nothing is answered, as before (pinned by
-                                // OkHttpOcppWampClientErrorListenerTest). Throwable on purpose, as on the
-                                // server: a handler failing with an Error is still a handler failure. WebsocketClient
-                                // answers the exceptions of its handlers, so only their Errors get here.
+                                    )
+                                }
+                        } catch (t: Throwable) {
+                            // Throwable on purpose, as on the server: a handler failing with an Error is still a
+                            // handler failure. A cancellation too: this scope is never cancelled, so it can only
+                            // come from the handler. WebsocketClient answers the exceptions of its handlers itself.
+                            if (t is VirtualMachineError) {
+                                // not answered, as on the server: the JVM may be unable to go on
                                 errorListener?.notifySafely(
                                     errorEvent(OcppErrorCategory.HANDLER_ERROR, msg, cause = t)
                                 )
                                 throw t
                             }
-                            val json = r.toJson()
-                            logger.info("[$ocppId] [IN][CALL][RESP] -> ${r.logRef()} length=${json.length}")
-                            FrameLog.outbound("[$ocppId]", json)
-                            wampConnection?.websocket?.send(json)
+                            // answered, so that the server is not left waiting for its own timeout
+                            errorListener?.notifySafely(
+                                errorEvent(OcppErrorCategory.HANDLER_ERROR, msg, MessageErrorCode.INTERNAL_ERROR, t)
+                            )
+                            // logged without its message, which may quote the payload: without a listener, this log
+                            // is the only place the failing code line can reach
+                            logger.warn(
+                                "[$ocppId] ${msg.logRef()} call failed (${OcppErrorCategory.HANDLER_ERROR})" +
+                                    " - answered InternalError: ${t.javaClass.name}",
+                                t.redactedForLog()
+                            )
+                            internalErrorFor(msg.msgId)
                         }
-                    } catch (e: TimeoutCancellationException) {
-                        logger.error("[$ocppId] timeout during call handling of ${msg.logRef()}")
-                        val json = WampMessage.CallError(
-                            msg.msgId,
-                            MessageErrorCode.INTERNAL_ERROR,
-                            "Timeout during call handling",
-                            "{}"
-                        ).toJson()
+                        val json = r.toJson()
+                        logger.info("[$ocppId] [IN][CALL][RESP] -> ${r.logRef()} length=${json.length}")
                         FrameLog.outbound("[$ocppId]", json)
                         wampConnection?.websocket?.send(json)
                     } catch (e: Throwable) {
                         // logged here rather than by the uncaught exception handler, which prints the message: it
                         // may quote the payload. An error such as NotImplementedError too, but not a failure of the
-                        // virtual machine. A cancellation too: this scope is never cancelled, so it can only come
-                        // from the handler, and rethrowing it would drop it without a log. Nothing is answered, as
-                        // before.
+                        // virtual machine. Nothing is answered: the answer itself failed.
                         if (e is VirtualMachineError) throw e
                         logger.error("[$ocppId] ${msg.logRef()} call failed: ${e.javaClass.name}", e.redactedForLog())
                     }
