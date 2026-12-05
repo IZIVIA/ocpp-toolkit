@@ -13,6 +13,7 @@ import com.izivia.ocpp.wamp.server.impl.AdmissionExecution
 import com.izivia.ocpp.wamp.server.impl.EventsListeners
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import strikt.api.expect
 import strikt.api.expectThat
@@ -39,15 +40,20 @@ class CSMSDispatchedAdmissionTest {
     private val connects = Semaphore(0)
     private val pool = Executors.newCachedThreadPool()
 
-    // the authorization of SLOW waits for release; returned counts down once it has returned
+    // the authorization of SLOW waits up to 10 s for release, the one of HUNG for good; returned counts down once
+    // it has returned, interrupted once its wait has been interrupted
     private val entered = CountDownLatch(1)
     private val release = CountDownLatch(1)
     private val returned = CountDownLatch(1)
+    private val interrupted = CountDownLatch(1)
     private val slowAuthorizer = ConnectionAuthorizer { request ->
-        if (request.ocppId == "SLOW") {
+        if (request.ocppId == "SLOW" || request.ocppId == "HUNG") {
             try {
                 entered.countDown()
-                release.await(10, SECONDS)
+                if (request.ocppId == "HUNG") release.await() else release.await(10, SECONDS)
+            } catch (e: InterruptedException) {
+                interrupted.countDown()
+                throw e
             } finally {
                 returned.countDown()
             }
@@ -132,6 +138,30 @@ class CSMSDispatchedAdmissionTest {
             awaitOrFail(returned, "authorization of SLOW returned")
 
             expect {
+                that(pending.get(5, SECONDS).status).isNotEqualTo(101)
+                that(connected).isEmpty()
+            }
+        } finally {
+            release.countDown()
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `authorization hanging on the worker pool keeps CSMS stop waiting only until the default shutdown timeout`() {
+        // no executor: the authorization runs on Undertow's worker pool, which stop() waits for
+        val server = csms(AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)))
+        server.start()
+
+        try {
+            val pending = handshakeAsync("HUNG")
+            awaitOrFail(entered, "authorization of HUNG started")
+
+            // the authorization of HUNG never returns by itself: an unbounded stop() would wait for good
+            assertTimeoutPreemptively(Duration.ofSeconds(9), { server.stop() }, "CSMS.stop() within 5 s and a margin")
+
+            expect {
+                that(interrupted.await(5, SECONDS)).describedAs("authorization of HUNG interrupted").isTrue()
                 that(pending.get(5, SECONDS).status).isNotEqualTo(101)
                 that(connected).isEmpty()
             }
