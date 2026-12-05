@@ -10,6 +10,8 @@ import com.izivia.ocpp.wamp.server.ConnectionAuthorizer
 import com.izivia.ocpp.wamp.server.impl.AdmissionExecution
 import com.izivia.ocpp.wamp.server.impl.EventsListeners
 import com.izivia.ocpp.wamp.server.impl.OcppWampServerSettings
+import com.izivia.ocpp.wamp.server.impl.Undertow
+import java.time.Duration
 import java.time.ZoneId
 import java.util.*
 
@@ -50,18 +52,24 @@ data class Settings(
  * selection of the handler accepting it) runs, on every port: on the I/O thread by default, see
  * [AdmissionExecution]. Each port has its own server, so a [AdmissionExecution.Dispatched] bound applies to each
  * port separately. Applies to [TransportEnum.WEBSOCKET] only and is ignored for [TransportEnum.SOAP].
+ * @property shutdownTimeout how long `CSMS.stop()` waits, for the server of each port, for the tasks still running on
+ * Undertow's worker pool, at least 1 ms or the constructor throws an [IllegalArgumentException], and
+ * [Undertow.DEFAULT_SHUTDOWN_TIMEOUT] by default, see [Undertow.shutdownTimeout]
  */
 data class CSMSSettings(
     val servers: List<ServerSetting>,
     val admission: AdmissionExecution = AdmissionExecution.Inline,
+    val shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
 ) {
     /**
      * Servers whose WebSocket admission runs on the I/O thread: the constructor of the releases before [admission],
      * kept for the Java and compiled callers.
      */
-    constructor(servers: List<ServerSetting>) : this(servers, AdmissionExecution.Inline)
+    constructor(servers: List<ServerSetting>) :
+        this(servers, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
     init {
+        require(shutdownTimeout >= Duration.ofMillis(1)) { "shutdownTimeout must be at least 1 ms: $shutdownTimeout" }
         // the first WebSocket endpoint claiming an upgrade request decides: a second one on the same path and port
         // would never admit a station, and its authorizer would be ignored
         servers.filter { it.transportType == TransportEnum.WEBSOCKET }

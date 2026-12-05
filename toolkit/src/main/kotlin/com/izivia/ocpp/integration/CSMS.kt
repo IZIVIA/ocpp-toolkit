@@ -16,6 +16,7 @@ import org.http4k.routing.websockets
 import org.http4k.core.PolyHandler
 import org.http4k.server.asServer
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import com.izivia.ocpp.core20.CSMSOperations as CSMSOperations20
 import com.izivia.ocpp.core20.ChargePointOperations as ChargePointOperations20
 import com.izivia.ocpp.core20.impl.RealCSMSOperations as RealCSMSOperations20
@@ -38,12 +39,16 @@ import com.izivia.ocpp.security16.SecurityChargePointOperations as SecurityCharg
  * @param admission where the admission of a WebSocket charging station (its authorizer and the selection of the
  * handler accepting it) runs, on every port: on the I/O thread by default, see [AdmissionExecution]. Each port has
  * its own server, so a [AdmissionExecution.Dispatched] bound applies to each port separately. SOAP ignores it.
+ * @param shutdownTimeout how long [stop] waits, for the server of each port, for the tasks still running on Undertow's
+ * worker pool, at least 1 ms, see [Undertow.shutdownTimeout]. With a transport, a shorter one throws an
+ * [IllegalArgumentException] here, when the servers are built.
  */
 class CSMS(
     transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
     csmsApis: Set<CSMSCallbacks>,
     fn: (String) -> ChargingStationConfig,
     admission: AdmissionExecution = AdmissionExecution.Inline,
+    shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
 ) {
     /**
      * A CSMS whose WebSocket admission runs on the I/O thread: the constructor of the releases before the admission,
@@ -53,7 +58,7 @@ class CSMS(
         transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
         csmsApis: Set<CSMSCallbacks>,
         fn: (String) -> ChargingStationConfig,
-    ) : this(transports, csmsApis, fn, AdmissionExecution.Inline)
+    ) : this(transports, csmsApis, fn, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
     companion object {
         private val logger = LoggerFactory.getLogger(CSMS::class.java)
@@ -123,6 +128,7 @@ class CSMS(
                     },
                     wsSubprotocols = wsServerConfigs.flatMap { c -> c.first.wsSubprotocols }.toSet(),
                     admission = admission,
+                    shutdownTimeout = shutdownTimeout,
                 )
             ) to wsServerConfigs.flatMap { it.second } + soapServerConfigs.flatMap { it.second }
         }
@@ -145,8 +151,9 @@ class CSMS(
      * other transports from draining nor the HTTP servers from stopping: the first failure is
      * rethrown once the servers are stopped, with the later ones added as suppressed.
      *
-     * The HTTP servers keep accepting handshakes while the transports drain: a WebSocket handshake admitted in that
-     * window may still be upgraded, and its connection is then closed at once.
+     * Once a WebSocket transport has begun to drain, a new handshake on its path is refused with an HTTP 503 instead of
+     * being upgraded, and so is one whose admission was running when the drain began. Only a handshake whose
+     * admission had already decided just before the drain may still be upgraded, its connection then closed at once.
      */
     fun stop() {
         val failures = mutableListOf<Throwable>()

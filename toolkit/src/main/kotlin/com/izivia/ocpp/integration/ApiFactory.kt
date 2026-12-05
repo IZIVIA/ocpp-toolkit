@@ -319,7 +319,7 @@ class ApiFactory {
                         }
                     }
                 }.toMap()
-            return CSMS(transports, csmsApiCallbacks.toSet(), fn, csmsSettings.admission)
+            return CSMS(transports, csmsApiCallbacks.toSet(), fn, csmsSettings.admission, csmsSettings.shutdownTimeout)
         }
     }
 }

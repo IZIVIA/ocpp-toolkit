@@ -6,6 +6,7 @@ import com.izivia.ocpp.OcppVersion;
 import com.izivia.ocpp.wamp.server.impl.AdmissionExecution;
 import com.izivia.ocpp.wamp.server.impl.EventsListeners;
 import com.izivia.ocpp.wamp.server.impl.OcppWampServerSettings;
+import java.time.Duration;
 import java.util.EnumSet;
 import org.http4k.server.Http4kServer;
 import org.junit.jupiter.api.Test;
@@ -33,8 +34,10 @@ class OcppWampServerJavaTest {
     }
 
     @Test
-    void asServerWithTheAdmission() {
-        Http4kServer http4kServer = OcppWampServerKt.asServer(server, 8000, AdmissionExecution.Inline.INSTANCE);
+    void asServerWithTheAdmissionAndTheShutdownTimeout() {
+        Http4kServer http4kServer = OcppWampServerKt.asServer(
+            server, 8000, AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500)
+        );
 
         assertNotNull(http4kServer);
     }

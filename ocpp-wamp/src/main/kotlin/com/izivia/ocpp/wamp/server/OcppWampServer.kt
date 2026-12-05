@@ -17,6 +17,7 @@ import org.http4k.core.Status
 import org.http4k.routing.RoutingWsHandler
 import org.http4k.server.Http4kServer
 import org.http4k.server.asServer
+import java.time.Duration
 
 interface WsServerConfig {
     /**
@@ -87,10 +88,13 @@ class ConnectionRequest(
  *
  * @param admission where the admission of a charging station (the [ConnectionAuthorizer] and the selection of the
  * handler accepting it) runs: on the I/O thread by default, see [AdmissionExecution]
+ * @param shutdownTimeout how long `stop()` of the server waits for the tasks still running on Undertow's worker pool,
+ * at least 1 ms, see [Undertow.shutdownTimeout]
  */
 fun OcppWampServer.asServer(
     port: Int = 8000,
     admission: AdmissionExecution = AdmissionExecution.Inline,
+    shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
 ): Http4kServer {
     val config = this.config()
     return config.handler.asServer(Undertow(
@@ -99,6 +103,7 @@ fun OcppWampServer.asServer(
         admitWebSocket = config.admitWebSocket,
         wsSubprotocols = config.wsSubprotocols,
         admission = admission,
+        shutdownTimeout = shutdownTimeout,
     ))
 }
 
@@ -107,7 +112,8 @@ fun OcppWampServer.asServer(
  * signature of the releases before the admission, kept for the Java and compiled callers.
  */
 // its default value keeps the synthetic function the callers compiled against the previous releases use
-fun OcppWampServer.asServer(port: Int = 8000): Http4kServer = asServer(port, AdmissionExecution.Inline)
+fun OcppWampServer.asServer(port: Int = 8000): Http4kServer =
+    asServer(port, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
 interface OcppWampServer {
 

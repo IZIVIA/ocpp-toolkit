@@ -25,11 +25,15 @@ class UndertowJavaTest {
     }
 
     @Test
-    void fullConstructorSetsTheAdmission() {
+    void fullConstructorSetsTheAdmissionAndTheShutdownTimeout() {
         AdmissionExecution admission = new AdmissionExecution.Dispatched(4, Duration.ofSeconds(1), null);
 
-        Undertow undertow = new Undertow(8000, true, exchange -> WebSocketUpgradeDecision.Accept.INSTANCE, Set.of(), admission);
+        Undertow undertow = new Undertow(
+            8000, true, exchange -> WebSocketUpgradeDecision.Accept.INSTANCE, Set.of(),
+            admission, Duration.ofMillis(500)
+        );
 
         assertEquals(admission, undertow.getAdmission());
+        assertEquals(Duration.ofMillis(500), undertow.getShutdownTimeout());
     }
 }

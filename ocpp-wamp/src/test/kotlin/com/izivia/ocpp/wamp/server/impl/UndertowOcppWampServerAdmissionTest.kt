@@ -16,6 +16,7 @@ import io.undertow.server.HttpServerExchange
 import io.undertow.websockets.spi.AsyncWebSocketHttpServerExchange
 import org.http4k.core.Method.GET
 import org.http4k.core.Request
+import org.http4k.core.Status.Companion.SERVICE_UNAVAILABLE
 import org.http4k.core.Uri
 import org.http4k.websocket.PushPullAdaptingWebSocket
 import org.http4k.websocket.WsMessage
@@ -29,12 +30,14 @@ import strikt.assertions.containsExactly
 import strikt.assertions.isA
 import strikt.assertions.isEmpty
 import strikt.assertions.isEqualTo
+import strikt.assertions.isFalse
 import strikt.assertions.isNotNull
 import strikt.assertions.isTrue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Drives the admission and the opening of each handshake separately, so that two handshakes of a station can
@@ -169,6 +172,37 @@ class UndertowOcppWampServerAdmissionTest {
     }
 
     @Test
+    fun `should refuse with 503 a handshake arriving once shutting down, before its admission callbacks run`() {
+        val asked = CopyOnWriteArrayList<CSOcppId>()
+        acceptedBy = { asked += it; "H1" }
+        server.shutdown()
+
+        val decision = server.config().admitWebSocket(HttpServerExchange(null).setRequestURI("/ws/CS1"))
+
+        expect {
+            that(decision).isEqualTo(STOPPING)
+            that(asked).describedAs("stations asked to the handlers").isEmpty()
+        }
+    }
+
+    @Test
+    fun `should refuse with 503 a handshake whose admission was deciding when the shutdown began`() {
+        // the shutdown begins while the handlers are asked, as a stop does when it starts during the admission
+        val stopping = AtomicBoolean(true)
+        acceptedBy = {
+            if (stopping.getAndSet(false)) server.shutdown()
+            "H1"
+        }
+
+        val decision = server.config().admitWebSocket(HttpServerExchange(null).setRequestURI("/ws/CS1"))
+
+        expect {
+            that(decision).isEqualTo(STOPPING)
+            that(stopping.get()).describedAs("shutdown began during the admission").isFalse()
+        }
+    }
+
+    @Test
     fun `should serve a handshake of a real server with the handlers that accepted it`() {
         val port = getFreePort()
         val opened = CountDownLatch(1)
@@ -294,5 +328,10 @@ class UndertowOcppWampServerAdmissionTest {
         }
 
         override fun close(status: WsStatus) = Unit
+    }
+
+    private companion object {
+        // the refusal of a server shutting down: no Retry-After, as the server does not tell when it is back
+        val STOPPING = WebSocketUpgradeDecision.Refuse(SERVICE_UNAVAILABLE)
     }
 }

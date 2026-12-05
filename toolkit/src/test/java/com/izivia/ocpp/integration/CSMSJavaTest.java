@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import com.izivia.ocpp.integration.model.CSMSSettings;
 import com.izivia.ocpp.integration.model.ServerSetting;
 import com.izivia.ocpp.wamp.server.impl.AdmissionExecution;
+import com.izivia.ocpp.wamp.server.impl.Undertow;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,10 +29,10 @@ class CSMSJavaTest {
     }
 
     @Test
-    void csmsConstructorWithTheAdmission() {
+    void csmsConstructorWithTheAdmissionAndTheShutdownTimeout() {
         CSMS csms = new CSMS(Map.of(), Set.of(), ocppId -> {
             throw new AssertionError("not called");
-        }, AdmissionExecution.Inline.INSTANCE);
+        }, AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500));
 
         assertNotNull(csms);
     }
@@ -43,12 +45,16 @@ class CSMSJavaTest {
 
         assertEquals(servers, settings.getServers());
         assertEquals(AdmissionExecution.Inline.INSTANCE, settings.getAdmission());
+        assertEquals(Undertow.DEFAULT_SHUTDOWN_TIMEOUT, settings.getShutdownTimeout());
     }
 
     @Test
-    void csmsSettingsConstructorWithTheAdmission() {
-        CSMSSettings settings = new CSMSSettings(List.of(), AdmissionExecution.Inline.INSTANCE);
+    void csmsSettingsConstructorWithTheAdmissionAndTheShutdownTimeout() {
+        AdmissionExecution admission = new AdmissionExecution.Dispatched(4, Duration.ofSeconds(1), null);
 
-        assertEquals(AdmissionExecution.Inline.INSTANCE, settings.getAdmission());
+        CSMSSettings settings = new CSMSSettings(List.of(), admission, Duration.ofMillis(500));
+
+        assertEquals(admission, settings.getAdmission());
+        assertEquals(Duration.ofMillis(500), settings.getShutdownTimeout());
     }
 }

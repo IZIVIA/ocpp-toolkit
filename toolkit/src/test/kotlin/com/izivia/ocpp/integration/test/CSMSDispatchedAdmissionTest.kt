@@ -11,8 +11,10 @@ import com.izivia.ocpp.transport.OcppVersion
 import com.izivia.ocpp.wamp.server.ConnectionAuthorizer
 import com.izivia.ocpp.wamp.server.impl.AdmissionExecution
 import com.izivia.ocpp.wamp.server.impl.EventsListeners
+import com.izivia.ocpp.wamp.server.impl.Undertow
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import strikt.api.expect
 import strikt.api.expectThat
@@ -21,20 +23,14 @@ import strikt.assertions.isEqualTo
 import strikt.assertions.isNotEqualTo
 import strikt.assertions.isTrue
 import java.net.ServerSocket
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.WebSocket
-import java.net.http.WebSocketHandshakeException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.SECONDS
-import com.izivia.ocpp.OcppVersion as WampOcppVersion
 
 /** The admission mode of [CSMSSettings] reaches the WebSocket servers of the CSMS. */
 class CSMSDispatchedAdmissionTest {
@@ -45,15 +41,20 @@ class CSMSDispatchedAdmissionTest {
     private val connects = Semaphore(0)
     private val pool = Executors.newCachedThreadPool()
 
-    // the authorization of SLOW waits for release; returned counts down once it has returned
+    // the authorization of SLOW waits up to 10 s for release, the one of HUNG for good; returned counts down once
+    // it has returned, interrupted once its wait has been interrupted
     private val entered = CountDownLatch(1)
     private val release = CountDownLatch(1)
     private val returned = CountDownLatch(1)
+    private val interrupted = CountDownLatch(1)
     private val slowAuthorizer = ConnectionAuthorizer { request ->
-        if (request.ocppId == "SLOW") {
+        if (request.ocppId == "SLOW" || request.ocppId == "HUNG") {
             try {
                 entered.countDown()
-                release.await(10, SECONDS)
+                if (request.ocppId == "HUNG") release.await() else release.await(10, SECONDS)
+            } catch (e: InterruptedException) {
+                interrupted.countDown()
+                throw e
             } finally {
                 returned.countDown()
             }
@@ -147,9 +148,38 @@ class CSMSDispatchedAdmissionTest {
         }
     }
 
-    private data class Handshake(val status: Int?, val retryAfter: String? = null)
+    @Test
+    fun `authorization hanging on the worker pool keeps CSMS stop waiting only until the shutdown timeout`() {
+        // no executor: the authorization runs on Undertow's worker pool, which stop() waits for
+        val server = csms(
+            AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)),
+            shutdownTimeout = Duration.ofSeconds(1),
+        )
+        server.start()
 
-    private fun csms(admission: AdmissionExecution): CSMS =
+        try {
+            val pending = handshakeAsync("HUNG")
+            awaitOrFail(entered, "authorization of HUNG started")
+
+            // the authorization of HUNG never returns by itself: an unbounded stop() would wait for good
+            // within the 1 s of CSMSSettings and a margin, below the 5 s of Undertow.DEFAULT_SHUTDOWN_TIMEOUT
+            assertTimeoutPreemptively(Duration.ofSeconds(4), { server.stop() }, "CSMS.stop() within 1 s and a margin")
+
+            expect {
+                that(interrupted.await(5, SECONDS)).describedAs("authorization of HUNG interrupted").isTrue()
+                that(pending.get(5, SECONDS).status).isNotEqualTo(101)
+                that(connected).isEmpty()
+            }
+        } finally {
+            release.countDown()
+            server.stop()
+        }
+    }
+
+    private fun csms(
+        admission: AdmissionExecution,
+        shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
+    ): CSMS =
         ApiFactory.csmsOcppServer(
             csmsSettings = CSMSSettings(
                 listOf(
@@ -165,28 +195,16 @@ class CSMSDispatchedAdmissionTest {
                         authorizer = slowAuthorizer
                     )
                 ),
-                admission = admission
+                admission = admission,
+                shutdownTimeout = shutdownTimeout,
             ),
             csmsApiCallbacks = listOf(mockk<ChargePointOperations>(relaxed = true)),
             fn = { ChargingStationConfig(acceptConnection = true, soapUrl = null) }
         )
 
-    // one upgrade attempt, never retried; a failed one reports its HTTP status and Retry-After header
-    private fun handshakeAsync(ocppId: String): CompletableFuture<Handshake> =
-        HttpClient.newHttpClient().newWebSocketBuilder()
-            .subprotocols(WampOcppVersion.OCPP_1_6.subprotocol)
-            .buildAsync(URI("ws://localhost:$port/ws/$ocppId"), object : WebSocket.Listener {})
-            .orTimeout(5, SECONDS)
-            .thenApply { webSocket ->
-                webSocket.abort()
-                Handshake(101)
-            }
-            .exceptionally { e ->
-                val response = ((if (e is CompletionException) e.cause else e) as? WebSocketHandshakeException)?.response
-                Handshake(response?.statusCode(), response?.headers()?.firstValue("Retry-After")?.orElse(null))
-            }
+    private fun handshakeAsync(ocppId: String): CompletableFuture<Handshake> = handshakeAsync(port, ocppId)
 
-    private fun handshake(ocppId: String): Handshake = handshakeAsync(ocppId).get(10, SECONDS)
+    private fun handshake(ocppId: String): Handshake = handshake(port, ocppId)
 
     private fun awaitOrFail(latch: CountDownLatch, what: String) =
         expectThat(latch.await(5, SECONDS)).describedAs("$what within 5 s").isTrue()

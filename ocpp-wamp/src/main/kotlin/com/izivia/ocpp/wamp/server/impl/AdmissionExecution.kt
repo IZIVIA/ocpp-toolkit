@@ -36,7 +36,10 @@ sealed interface AdmissionExecution {
      *   taken every handshake gets the 503: the server fails closed rather than piling up blocked threads.
      * - Once the server is stopping, no handshake is upgraded any more: one whose admission accepts the station is
      *   answered with `503 Service Unavailable` without `Retry-After`. `stop()` waits for the tasks of Undertow's
-     *   worker pool, so with a null [executor] a callback that hangs also keeps `stop()` waiting.
+     *   worker pool, so with a null [executor] a callback that hangs also keeps `stop()` waiting, up to the
+     *   `shutdownTimeout` of [Undertow] (5 s by default). Past it, the worker pool is shut down at once: the thread
+     *   running the callback is interrupted, its handshake is never upgraded, and `stop()` returns. Any other task
+     *   still on that pool, an HTTP request in flight included, is interrupted too.
      *
      * [executor] must run or reject (with a [java.util.concurrent.RejectedExecutionException]) every task it is
      * given: a policy that silently discards a task never gives its slot back. Any other [Exception] thrown by its
