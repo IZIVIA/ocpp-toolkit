@@ -64,6 +64,9 @@ class UndertowOcppWampServer(
         }
     }
 
+    /** The inbound calls in flight per station id, in lowercase, the stations with none left out. */
+    internal fun callsInFlightPerStation(): Map<String, Int> = wsApp.callsInFlightPerStation()
+
     private fun admit(exch: HttpServerExchange): WebSocketUpgradeDecision? {
         val ocppId = ocppWsEndpoint.extractChargingStationOcppId(exch.requestURI) ?: return null
         // authorized first, so that an unknown station gets the 401 of bad credentials rather than a 404 telling
