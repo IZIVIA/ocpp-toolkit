@@ -7,8 +7,8 @@ import java.util.concurrent.Executor
 
 /**
  * The Kotlin calls of the [OcppWampServerSettings] constructors: this source fails to compile when one of them
- * becomes ambiguous between the constructors of the releases before [OcppWampServerSettings.maxCallsPerStation] and
- * the one taking it.
+ * becomes ambiguous between the timeout-only constructor of the earlier releases and the primary one taking every
+ * bound.
  */
 class OcppWampServerSettingsCallShapesTest {
 

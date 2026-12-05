@@ -50,21 +50,12 @@ open class OcppWampServerSettings(
     // a Kotlin call that passes only the timeout resolves here, as it leaves no default unused; the default value
     // keeps the synthetic constructor the callers compiled against the previous releases use for
     // `OcppWampServerSettings()`
-    constructor(timeoutInMs: Long = 30_000) : this(timeoutInMs, defaultMaxConcurrentCalls(), DEFAULT_MAX_QUEUED_CALLS)
-
-    /**
-     * Settings with the given [timeoutInMs], [maxConcurrentCalls] and [maxQueuedCalls], and the default
-     * [maxCallsPerStation]: the constructor of the releases before [maxCallsPerStation], kept for the Kotlin, Java and
-     * compiled callers.
-     */
-    // a Kotlin call that passes no bound per station resolves here, as it leaves fewer defaults unused than the
-    // primary constructor; the default values keep the synthetic constructor the callers compiled against the
-    // previous releases use for a call that leaves one of these parameters out
-    constructor(
-        timeoutInMs: Long = 30_000,
-        maxConcurrentCalls: Int = defaultMaxConcurrentCalls(),
-        maxQueuedCalls: Int = DEFAULT_MAX_QUEUED_CALLS
-    ) : this(timeoutInMs, maxConcurrentCalls, maxQueuedCalls, DEFAULT_MAX_CALLS_PER_STATION)
+    constructor(timeoutInMs: Long = 30_000) : this(
+        timeoutInMs,
+        defaultMaxConcurrentCalls(),
+        DEFAULT_MAX_QUEUED_CALLS,
+        DEFAULT_MAX_CALLS_PER_STATION
+    )
 
     init {
         require(maxConcurrentCalls > 0) { "maxConcurrentCalls must be positive, was $maxConcurrentCalls" }

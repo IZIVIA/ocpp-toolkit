@@ -35,16 +35,6 @@ class OcppWampServerSettingsJavaTest {
     }
 
     @Test
-    void callBoundsConstructorKeepsTheDefaultBoundPerStation() {
-        OcppWampServerSettings settings = new OcppWampServerSettings(5_000L, 4, 0);
-
-        assertEquals(5_000L, settings.getTimeoutInMs());
-        assertEquals(4, settings.getMaxConcurrentCalls());
-        assertEquals(0, settings.getMaxQueuedCalls());
-        assertEquals(DEFAULT_MAX_CALLS_PER_STATION, settings.getMaxCallsPerStation());
-    }
-
-    @Test
     void fullConstructorSetsEveryValue() {
         OcppWampServerSettings settings = new OcppWampServerSettings(5_000L, 4, 0, 1);
 
