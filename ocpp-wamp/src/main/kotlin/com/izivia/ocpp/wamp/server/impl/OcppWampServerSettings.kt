@@ -41,7 +41,21 @@ open class OcppWampServerSettings(
      * sent, so that a station sending its next call as soon as it receives an answer may find it still taken: keep
      * the bound above one. Applies whether or not [buildCallsExecutor] is overridden.
      */
-    val maxCallsPerStation: Int = DEFAULT_MAX_CALLS_PER_STATION
+    val maxCallsPerStation: Int = DEFAULT_MAX_CALLS_PER_STATION,
+    /**
+     * How often the server sends a WebSocket Ping frame on each connection, in milliseconds; zero, the default, sends
+     * none. Any frame the station sends counts as a sign of life, a Pong, a Ping or an OCPP message alike: a connection
+     * that receives nothing within [pongTimeoutInMs] after a Ping is closed with the status 1001 (Going Away), without
+     * waiting for the station's close frame, and the closure is reported as any other. This is transport liveness,
+     * distinct from the OCPP `Heartbeat`, which the station sends on its own and the server only answers.
+     */
+    val pingIntervalInMs: Long = 0,
+    /**
+     * How long, in milliseconds, a connection may stay silent after a Ping sent every [pingIntervalInMs] before the
+     * server closes it. Zero, the default, waits [pingIntervalInMs]: the property still reads zero then. Ignored while
+     * [pingIntervalInMs] is zero.
+     */
+    val pongTimeoutInMs: Long = 0
 ) {
     /**
      * Settings with the given [timeoutInMs] and the default call bounds: the constructor of the releases before
@@ -61,7 +75,13 @@ open class OcppWampServerSettings(
         require(maxConcurrentCalls > 0) { "maxConcurrentCalls must be positive, was $maxConcurrentCalls" }
         require(maxQueuedCalls >= 0) { "maxQueuedCalls must not be negative, was $maxQueuedCalls" }
         require(maxCallsPerStation > 0) { "maxCallsPerStation must be positive, was $maxCallsPerStation" }
+        require(pingIntervalInMs >= 0) { "pingIntervalInMs must not be negative, was $pingIntervalInMs" }
+        require(pongTimeoutInMs >= 0) { "pongTimeoutInMs must not be negative, was $pongTimeoutInMs" }
     }
+
+    /** The silence after a Ping that closes a connection: [pongTimeoutInMs], or [pingIntervalInMs] when it is zero. */
+    internal val effectivePongTimeoutInMs: Long
+        get() = if (pongTimeoutInMs > 0) pongTimeoutInMs else pingIntervalInMs
 
     /**
      * Builds the executor of the inbound calls, once per server.

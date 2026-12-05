@@ -7,6 +7,7 @@ import com.izivia.ocpp.wamp.server.OcppWampServerHandler
 import org.http4k.core.Method.GET
 import org.http4k.core.Request
 import org.http4k.websocket.PushPullAdaptingWebSocket
+import org.http4k.websocket.WsHandler
 import org.http4k.websocket.WsMessage
 import org.http4k.websocket.WsStatus
 import org.junit.jupiter.api.Test
@@ -57,7 +58,19 @@ class OcppWampServerAppConnectionsTest {
 
     private val builtExecutor = AtomicReference<Executor>()
 
-    private val app = OcppWampServerApp(
+    private val app = newApp(
+        // the very executor the settings build, so that its ownership is unchanged
+        object : OcppWampServerSettings() {
+            override fun buildCallsExecutor() = super.buildCallsExecutor().also { builtExecutor.set(it) }
+        }
+    )
+    private val routing = app.newRoutingHandler()
+
+    /** A server that pings every second and closes a connection silent for 300 ms after a Ping. */
+    private val pingApp by lazy { newApp(OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 300)) }
+    private val pingRouting by lazy { pingApp.newRoutingHandler() }
+
+    private fun newApp(settings: OcppWampServerSettings) = OcppWampServerApp(
         ocppVersions = setOf(OCPP_1_6),
         handlers = { handlers(it) },
         listeners = EventsListeners(
@@ -68,15 +81,11 @@ class OcppWampServerAppConnectionsTest {
             onWsPingHandler = { pingEvents.add(it) }
         ),
         ocppWsEndpoint = OcppWsEndpoint("ws"),
-        // the very executor the settings build, so that its ownership is unchanged
-        settings = object : OcppWampServerSettings() {
-            override fun buildCallsExecutor() = super.buildCallsExecutor().also { builtExecutor.set(it) }
-        },
+        settings = settings,
         clock = object : Clock {
             override fun now() = now
         }
     )
-    private val routing = app.newRoutingHandler()
 
     @Test
     fun `should report control frames of the current connection`() {
@@ -517,6 +526,128 @@ class OcppWampServerAppConnectionsTest {
      * Receives a pong in another thread whose handler blocks until the returned function is called, which then
      * waits for that thread to end.
      */
+    @Test
+    fun `should not ping by default`() {
+        val socket = connect("CS1")
+
+        socket.advanceBy(60_000)
+
+        expectThat(socket.scheduledTasks).isEqualTo(0)
+        expectThat(socket.sentPings).isEqualTo(0)
+    }
+
+    @Test
+    fun `should keep a responsive connection across several intervals`() {
+        val socket = connectPinged("CS1")
+
+        repeat(5) {
+            socket.advanceBy(1_000)
+            socket.receivePong()
+        }
+        socket.advanceBy(1_000)
+
+        expectThat(socket.sentPings).isEqualTo(6)
+        expectThat(socket.closedWith).isNull()
+        expectThat(closeEvents).isEmpty()
+    }
+
+    @Test
+    fun `should close a silent connection with going away once the pong timeout elapses`() {
+        val socket = connectPinged("CS1")
+
+        socket.advanceBy(1_000)
+        expectThat(socket.sentPings).isEqualTo(1)
+        socket.advanceBy(299)
+        expectThat(socket.closedWith).isNull()
+        socket.advanceBy(1)
+
+        expectThat(socket.closedWith).isNotNull().get { code }.isEqualTo(1001)
+        expectThat(closeEvents).containsExactly("CS1")
+    }
+
+    @Test
+    fun `should keep a connection that sends messages but never pongs`() {
+        val socket = connectPinged("CS1")
+
+        repeat(5) {
+            socket.advanceBy(1_000)
+            socket.receiveText(WampMessage.Call("$it", "Heartbeat", "{}").toJson())
+        }
+        socket.advanceBy(1_000)
+
+        expectThat(socket.sentPings).isEqualTo(6)
+        expectThat(socket.closedWith).isNull()
+        expectThat(closeEvents).isEmpty()
+    }
+
+    @Test
+    fun `should check each ping on its own when the pong timeout exceeds the interval`() {
+        val pingApp = newApp(OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 2_500))
+        val socket = connect("CS1", pingApp.newRoutingHandler())
+
+        socket.advanceBy(1_500)
+        socket.receivePong()
+        // the ping of 1 000 ms was answered, the one of 2 000 ms was not: its check is due at 4 500 ms
+        socket.advanceBy(2_000)
+        expectThat(socket.closedWith).isNull()
+        socket.advanceBy(1_000)
+
+        expectThat(socket.closedWith).isNotNull().get { code }.isEqualTo(1001)
+    }
+
+    @Test
+    fun `should stop pinging a replaced connection`() {
+        val previous = connectPinged("CS1")
+        previous.advanceBy(1_000)
+        val current = connectPinged("CS1")
+
+        previous.advanceBy(10_000)
+        current.advanceBy(1_000)
+
+        expectThat(previous.sentPings).isEqualTo(1)
+        expectThat(previous.closedWith).isNull()
+        expectThat(current.sentPings).isEqualTo(1)
+    }
+
+    @Test
+    fun `should not close the replacement when the replaced connection was silent`() {
+        val previous = connectPinged("CS1")
+        previous.advanceBy(1_000)
+        val current = connectPinged("CS1")
+
+        previous.advanceBy(300)
+        current.advanceBy(900)
+
+        expectThat(current.closedWith).isNull()
+        expectThat(current.closed).isFalse()
+        expectThat(closeEvents).isEmpty()
+    }
+
+    @Test
+    fun `should stop pinging a closed connection`() {
+        val socket = connectPinged("CS1")
+        socket.advanceBy(1_000)
+
+        socket.disconnect()
+        socket.advanceBy(10_000)
+
+        expectThat(socket.sentPings).isEqualTo(1)
+        expectThat(socket.pendingTasks).isEqualTo(0)
+    }
+
+    @Test
+    fun `should stop pinging on shutdown`() {
+        val socket = connectPinged("CS1")
+        socket.advanceBy(1_000)
+
+        pingApp.shutdown()
+        socket.advanceBy(10_000)
+
+        expectThat(socket.sentPings).isEqualTo(1)
+        expectThat(socket.closedWith).isNull()
+        expectThat(socket.pendingTasks).isEqualTo(0)
+    }
+
     private fun blockNextPong(receivePong: () -> Unit): () -> Unit {
         val started = CountDownLatch(1)
         val released = CountDownLatch(1)
@@ -579,14 +710,23 @@ class OcppWampServerAppConnectionsTest {
         return response.get(5, TimeUnit.SECONDS)
     }
 
-    private fun connect(ocppId: String): FakeWebsocket =
+    private fun connect(ocppId: String, routing: WsHandler = this.routing): FakeWebsocket =
         FakeWebsocket().also {
             routing(Request(GET, "/ws/$ocppId").header("Sec-WebSocket-Protocol", "ocpp1.6")).consumer(it)
         }
 
+    private fun connectPinged(ocppId: String) = connect(ocppId, pingRouting)
+
+    /**
+     * An in-memory socket whose scheduled tasks run on a virtual clock of its own, only as [advanceBy] moves it, in
+     * the order of their deadlines.
+     */
     private class FakeWebsocket : PushPullAdaptingWebSocket(), ControlFrameAwareWebsocket {
         private val pingHandlers = CopyOnWriteArrayList<() -> Unit>()
         private val pongHandlers = CopyOnWriteArrayList<() -> Unit>()
+        private val inboundFrameHandlers = CopyOnWriteArrayList<() -> Unit>()
+        private val tasks = CopyOnWriteArrayList<FakeTask>()
+        private var virtualNow = 0L
 
         override fun onPing(fn: () -> Unit) {
             pingHandlers.add(fn)
@@ -596,18 +736,68 @@ class OcppWampServerAppConnectionsTest {
             pongHandlers.add(fn)
         }
 
-        // the liveness hooks are not used while the server sends no Ping
-        override fun onInboundFrame(fn: () -> Unit) {}
+        override fun onInboundFrame(fn: () -> Unit) {
+            inboundFrameHandlers.add(fn)
+        }
 
-        override fun sendPing() {}
+        @Volatile
+        var sentPings = 0
+            private set
 
-        override fun schedule(delayMillis: Long, task: () -> Unit) = ScheduledTask {}
+        override fun sendPing() {
+            sentPings++
+        }
 
-        override fun closeWithoutWaiting(status: WsStatus) = close(status)
+        @Volatile
+        var scheduledTasks = 0
+            private set
 
-        fun receivePing() = pingHandlers.forEach { it() }
+        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+            scheduledTasks++
+            val scheduled = FakeTask(virtualNow + delayMillis, task)
+            tasks.add(scheduled)
+            return ScheduledTask { tasks.remove(scheduled) }
+        }
 
-        fun receivePong() = pongHandlers.forEach { it() }
+        /** The tasks scheduled and neither run nor cancelled yet. */
+        val pendingTasks get() = tasks.size
+
+        /** Moves the virtual clock [millis] forward, running the tasks due meanwhile, those they schedule included. */
+        fun advanceBy(millis: Long) {
+            val target = virtualNow + millis
+            while (true) {
+                val next = tasks.filter { it.deadline <= target }.minByOrNull { it.deadline } ?: break
+                tasks.remove(next)
+                virtualNow = next.deadline
+                next.task()
+            }
+            virtualNow = target
+        }
+
+        @Volatile
+        var closedWith: WsStatus? = null
+            private set
+
+        // like the real one, reported to the onClose handlers without waiting for the peer
+        override fun closeWithoutWaiting(status: WsStatus) {
+            closedWith = status
+            triggerClose(status)
+        }
+
+        fun receivePing() {
+            inboundFrameHandlers.forEach { it() }
+            pingHandlers.forEach { it() }
+        }
+
+        fun receivePong() {
+            inboundFrameHandlers.forEach { it() }
+            pongHandlers.forEach { it() }
+        }
+
+        fun receiveText(text: String) {
+            inboundFrameHandlers.forEach { it() }
+            triggerMessage(WsMessage(text))
+        }
 
         @Volatile
         var closed = false
@@ -625,5 +815,7 @@ class OcppWampServerAppConnectionsTest {
         }
 
         fun disconnect() = triggerClose(WsStatus.NORMAL)
+
+        private class FakeTask(val deadline: Long, val task: () -> Unit)
     }
 }

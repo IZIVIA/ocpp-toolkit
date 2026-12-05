@@ -123,7 +123,9 @@ class OcppWampServerApp internal constructor(
                 request,
                 ocppVersion,
                 settings.timeoutInMs,
-                shutdown
+                shutdown,
+                settings.pingIntervalInMs,
+                settings.effectivePongTimeoutInMs
             )
             val logContext = chargingStationConnection.logContext
             val handler = admission.handlers
@@ -179,6 +181,9 @@ class OcppWampServerApp internal constructor(
                 ws.onPing { notifyControlFrame(logContext, chargingStationConnection, listeners.onWsPingHandler) }
             } else {
                 logger.warn("$logContext websocket does not expose control frames - ping/pong will not be notified")
+                if (settings.pingIntervalInMs > 0) {
+                    logger.warn("$logContext websocket cannot send pings - liveness check disabled")
+                }
             }
 
             logger.info("$logContext connected - number of connections : ${connections.size}")
@@ -324,6 +329,9 @@ class OcppWampServerApp internal constructor(
                     }
                 }
             }
+
+            // last, once every handler is set: a timeout closes the socket through onClose like any other closure
+            chargingStationConnection.liveness?.start()
         } catch (e: Exception) {
             logger.error(
                 "Error during new connection with ${request.uri.path.escapedForLog(MAX_LOGGED_PATH)}: " +
@@ -452,6 +460,7 @@ class OcppWampServerApp internal constructor(
         chargingStationConnection: ChargingStationConnection,
         t: Throwable? = null
     ) = withStationLock(chargingStationConnection.ocppId) {
+        chargingStationConnection.liveness?.stop()
         val chargingStationOcppId = chargingStationConnection.ocppId
         val currentConnection = connections[chargingStationOcppId]
         // a control frame being notified completes before the removal
@@ -505,6 +514,8 @@ class OcppWampServerApp internal constructor(
 
     fun shutdown() {
         shutdown.set(true)
+        // before the drain, which may last timeoutInMs: no Ping, and no liveness close, while the calls are answered
+        connections.values.forEach { it?.liveness?.stop() }
         // an Error still propagates, as from every listener, once the calls executor the toolkit owns is shut down
         try {
             awaitInFlightInboundCalls()
@@ -697,10 +708,21 @@ class OcppWampServerApp internal constructor(
         val request: Request,
         val ocppVersion: OcppVersion,
         timeoutInMs: Long,
-        shutdown: AtomicBoolean
+        shutdown: AtomicBoolean,
+        pingIntervalInMs: Long,
+        pongTimeoutInMs: Long
     ) {
         /** The station id, escaped, and the connection id, to start the log lines of this connection. */
         val logContext = "[${ocppId.escapedForLog()}] [$wsConnectionId]"
+
+        /** The Ping timer of this connection, when the server pings and the socket can send a Ping. */
+        val liveness: ConnectionLiveness? = (ws as? ControlFrameAwareWebsocket)
+            ?.takeIf { pingIntervalInMs > 0 }
+            ?.let {
+                ConnectionLiveness(it, pingIntervalInMs, pongTimeoutInMs) {
+                    logger.warn("$logContext no frame within ${pongTimeoutInMs}ms after a ping - closing")
+                }
+            }
 
         val callManager: WampCallManager =
             WampCallManager(logger, { m: String -> ws.send(WsMessage(m)) }, timeoutInMs, shutdown)
@@ -718,8 +740,10 @@ class OcppWampServerApp internal constructor(
         fun sendBlocking(message: WampMessage, startCall: Instant, timeoutInMs: Long? = null): WampMessage =
             callManager.callBlocking(logContext, startCall, message, timeoutInMs)
 
+        /** Stops the Ping timer, then closes the socket: on a replacement, and on shutdown. */
         fun close() {
             logger.info("$logContext - closing")
+            liveness?.stop()
             ws.close()
         }
 

@@ -424,7 +424,23 @@ reconnection, close, and the Ping and Pong control frames they send.
 A station may keep answering control frames while its OCPP application is stuck, so a recent Pong only proves
 that the transport is responsive. Keep it apart from the last OCPP message when assessing a station.
 The toolkit only reports the frames: recording, persisting and interpreting them is up to the application.
-The server does not send Ping frames yet, so Pongs only arrive when a station sends them unsolicited.
+
+The server sends no Ping by default, so Pongs only arrive when a station sends them unsolicited. Set
+`pingIntervalInMs` in `OcppWampServerSettings` to send a Ping on each connection at that interval, and
+`pongTimeoutInMs` to bound the silence after a Ping (it defaults to the interval). Any frame the station sends counts
+as a sign of life: a Pong, a Ping, or an OCPP message. A connection that receives nothing within the timeout after a
+Ping is closed with the status 1001 (Going Away), without waiting for the station's close frame, and the closure is
+reported to `onWsCloseHandler` as any other. Each connection has its own timer, stopped when the connection closes,
+when a new connection of the station replaces it, and on shutdown, so the timer of a replaced connection never closes
+the connection that replaced it. This check is transport liveness, distinct from the OCPP `Heartbeat`: a station
+answering Pings may still have a stuck OCPP application, and a station sending Heartbeats keeps its connection open
+whether or not it answers Pings.
+
+```kotlin
+val server = OcppWampServer.newServer(
+    settings = OcppWampServerSettings(pingIntervalInMs = 30_000, pongTimeoutInMs = 10_000)
+)
+```
 
 ```kotlin
 import com.izivia.ocpp.CSOcppId

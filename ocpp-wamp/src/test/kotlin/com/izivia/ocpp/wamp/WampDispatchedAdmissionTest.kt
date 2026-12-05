@@ -219,7 +219,7 @@ class WampDispatchedAdmissionTest {
     private fun lateDecisionOnOpenConnection(gate: Gate, executor: TrackingExecutor) =
         Socket("localhost", port).use { socket ->
             socket.soTimeout = 5_000
-            socket.getOutputStream().write(upgradeRequest("CS1").toByteArray())
+            socket.getOutputStream().write(upgradeRequest(port, "CS1").toByteArray())
             val response = socket.getInputStream().bufferedReader()
             val status = response.readLine()
             generateSequence { response.readLine() }.takeWhile { it.isNotEmpty() }.toList()
@@ -555,17 +555,6 @@ class WampDispatchedAdmissionTest {
 
     private fun handshakeAsync(ocppId: CSOcppId): CompletableFuture<Handshake> =
         CompletableFuture.supplyAsync({ handshake(port, ocppId) }, pool)
-
-    // an OCPP 1.6 upgrade request written by hand, so that the connection stays open whatever the answer
-    private fun upgradeRequest(ocppId: CSOcppId) = listOf(
-        "GET /ws/$ocppId HTTP/1.1",
-        "Host: localhost:$port",
-        "Upgrade: websocket",
-        "Connection: Upgrade",
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-        "Sec-WebSocket-Version: 13",
-        "Sec-WebSocket-Protocol: ${OCPP_1_6.subprotocol}",
-    ).joinToString("\r\n", postfix = "\r\n\r\n")
 
     private fun httpGet(path: String): Pair<Int, String?> =
         OkHttpClient.Builder().callTimeout(2, SECONDS).build()

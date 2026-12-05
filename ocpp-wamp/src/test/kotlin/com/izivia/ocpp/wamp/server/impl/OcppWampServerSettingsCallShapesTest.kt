@@ -2,6 +2,7 @@ package com.izivia.ocpp.wamp.server.impl
 
 import org.junit.jupiter.api.Test
 import strikt.api.expectThat
+import strikt.api.expectThrows
 import strikt.assertions.isEqualTo
 import java.util.concurrent.Executor
 
@@ -48,5 +49,65 @@ class OcppWampServerSettingsCallShapesTest {
             get { maxConcurrentCalls }.isEqualTo(defaultMaxConcurrentCalls)
             get { maxQueuedCalls }.isEqualTo(1024)
         }
+    }
+
+    @Test
+    fun `calls without the ping settings keep the ping disabled`() {
+        listOf(
+            OcppWampServerSettings(),
+            OcppWampServerSettings(200),
+            OcppWampServerSettings(timeoutInMs = 200),
+            OcppWampServerSettings(200, 2, 0),
+            OcppWampServerSettings(200, 2, 0, 1),
+            OcppWampServerSettings(maxCallsPerStation = 1),
+            object : OcppWampServerSettings() {},
+        ).forEach {
+            expectThat(it) {
+                get { pingIntervalInMs }.isEqualTo(0)
+                get { pongTimeoutInMs }.isEqualTo(0)
+            }
+        }
+    }
+
+    @Test
+    fun `calls with the ping settings keep them`() {
+        listOf(
+            OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 500),
+            OcppWampServerSettings(200, pingIntervalInMs = 1_000, pongTimeoutInMs = 500),
+            OcppWampServerSettings(200, 2, 0, 1, 1_000, 500),
+            object : OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 500) {},
+        ).forEach {
+            expectThat(it) {
+                get { pingIntervalInMs }.isEqualTo(1_000)
+                get { pongTimeoutInMs }.isEqualTo(500)
+            }
+        }
+    }
+
+    @Test
+    fun `calls that set only the ping interval keep the other defaults`() {
+        expectThat(OcppWampServerSettings(pingIntervalInMs = 1_000)) {
+            get { timeoutInMs }.isEqualTo(30_000)
+            get { maxConcurrentCalls }.isEqualTo(defaultMaxConcurrentCalls)
+            get { maxQueuedCalls }.isEqualTo(1024)
+            get { maxCallsPerStation }.isEqualTo(4)
+            get { pongTimeoutInMs }.isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `pong timeout defaults to the ping interval`() {
+        expectThat(OcppWampServerSettings(pingIntervalInMs = 1_000).effectivePongTimeoutInMs).isEqualTo(1_000)
+        expectThat(
+            OcppWampServerSettings(pingIntervalInMs = 1_000, pongTimeoutInMs = 300).effectivePongTimeoutInMs
+        ).isEqualTo(300)
+    }
+
+    @Test
+    fun `negative ping settings are rejected`() {
+        expectThrows<IllegalArgumentException> { OcppWampServerSettings(pingIntervalInMs = -1) }
+            .get { message }.isEqualTo("pingIntervalInMs must not be negative, was -1")
+        expectThrows<IllegalArgumentException> { OcppWampServerSettings(pongTimeoutInMs = -1) }
+            .get { message }.isEqualTo("pongTimeoutInMs must not be negative, was -1")
     }
 }
