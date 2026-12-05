@@ -21,20 +21,14 @@ import strikt.assertions.isEqualTo
 import strikt.assertions.isNotEqualTo
 import strikt.assertions.isTrue
 import java.net.ServerSocket
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.WebSocket
-import java.net.http.WebSocketHandshakeException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.SECONDS
-import com.izivia.ocpp.OcppVersion as WampOcppVersion
 
 /** The admission mode of [CSMSSettings] reaches the WebSocket servers of the CSMS. */
 class CSMSDispatchedAdmissionTest {
@@ -147,8 +141,6 @@ class CSMSDispatchedAdmissionTest {
         }
     }
 
-    private data class Handshake(val status: Int?, val retryAfter: String? = null)
-
     private fun csms(admission: AdmissionExecution): CSMS =
         ApiFactory.csmsOcppServer(
             csmsSettings = CSMSSettings(
@@ -171,22 +163,9 @@ class CSMSDispatchedAdmissionTest {
             fn = { ChargingStationConfig(acceptConnection = true, soapUrl = null) }
         )
 
-    // one upgrade attempt, never retried; a failed one reports its HTTP status and Retry-After header
-    private fun handshakeAsync(ocppId: String): CompletableFuture<Handshake> =
-        HttpClient.newHttpClient().newWebSocketBuilder()
-            .subprotocols(WampOcppVersion.OCPP_1_6.subprotocol)
-            .buildAsync(URI("ws://localhost:$port/ws/$ocppId"), object : WebSocket.Listener {})
-            .orTimeout(5, SECONDS)
-            .thenApply { webSocket ->
-                webSocket.abort()
-                Handshake(101)
-            }
-            .exceptionally { e ->
-                val response = ((if (e is CompletionException) e.cause else e) as? WebSocketHandshakeException)?.response
-                Handshake(response?.statusCode(), response?.headers()?.firstValue("Retry-After")?.orElse(null))
-            }
+    private fun handshakeAsync(ocppId: String): CompletableFuture<Handshake> = handshakeAsync(port, ocppId)
 
-    private fun handshake(ocppId: String): Handshake = handshakeAsync(ocppId).get(10, SECONDS)
+    private fun handshake(ocppId: String): Handshake = handshake(port, ocppId)
 
     private fun awaitOrFail(latch: CountDownLatch, what: String) =
         expectThat(latch.await(5, SECONDS)).describedAs("$what within 5 s").isTrue()

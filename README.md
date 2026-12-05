@@ -623,10 +623,12 @@ With `ocpp-wamp`, pass it to `OcppWampServer.asServer(port, admission)`. With `t
   other `Exception` thrown by its `execute` is treated as a rejection (503 with `Retry-After: 5`); an `Error` is not
   caught. Without an executor, nothing is created.
 - Once the HTTP server is stopping, no handshake is upgraded any more: one whose admission accepts the station gets an
-  HTTP 503 without `Retry-After`. `CSMS.stop()` first drains its transports, then stops the HTTP servers, so this
-  starts with the second step. An admission deciding during the drain still completes its handshake (101), and the
-  transport, already shutting down, closes the WebSocket at once (close code 1000), with no connect nor close event.
-  `Inline` behaves the same during the drain.
+  HTTP 503 without `Retry-After`. `CSMS.stop()` first drains its transports, then stops the HTTP servers; the
+  same 503 is answered from the start of the drain, with `Inline` and `Dispatched` alike: once a transport's
+  `shutdown()` has begun, a handshake reaching it is refused before its admission callbacks run, and one whose
+  callbacks were running is refused once they return. A handshake whose admission had already decided just before the
+  shutdown began may still be upgraded (101); the transport then closes the WebSocket at once (close code 1000), with
+  no connect nor close event.
 
 `CSMSSettings` and `CSMS` keep their earlier constructors for compiled code, but code calling the `copy` function of
 `CSMSSettings` must be recompiled: its signature changes with the new parameter.

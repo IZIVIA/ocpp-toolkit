@@ -145,8 +145,9 @@ class CSMS(
      * other transports from draining nor the HTTP servers from stopping: the first failure is
      * rethrown once the servers are stopped, with the later ones added as suppressed.
      *
-     * The HTTP servers keep accepting handshakes while the transports drain: a WebSocket handshake admitted in that
-     * window may still be upgraded, and its connection is then closed at once.
+     * Once a WebSocket transport has begun to drain, a new handshake on its path is refused with an HTTP 503 instead of
+     * being upgraded, and so is one whose admission was running when the drain began. Only a handshake whose
+     * admission had already decided just before the drain may still be upgraded, its connection then closed at once.
      */
     fun stop() {
         val failures = mutableListOf<Throwable>()
