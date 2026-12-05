@@ -12,8 +12,12 @@ import org.http4k.websocket.WsHandler
 import org.http4k.websocket.WsMessage
 import org.http4k.websocket.WsStatus
 import org.slf4j.LoggerFactory
+import org.xnio.IoUtils
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * Taken from Http4kUndertowWebSocketCallBack
@@ -54,6 +58,7 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
         val socket = object : PushPullAdaptingWebSocket(), ControlFrameAwareWebsocket {
             private val pingHandlers = CopyOnWriteArrayList<() -> Unit>()
             private val pongHandlers = CopyOnWriteArrayList<() -> Unit>()
+            private val inboundFrameHandlers = CopyOnWriteArrayList<() -> Unit>()
 
             override fun onPing(fn: () -> Unit) {
                 pingHandlers.add(fn)
@@ -62,6 +67,39 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
             override fun onPong(fn: () -> Unit) {
                 pongHandlers.add(fn)
             }
+
+            override fun onInboundFrame(fn: () -> Unit) {
+                inboundFrameHandlers.add(fn)
+            }
+
+            override fun sendPing() = WebSockets.sendPing(ByteBuffer.allocate(0), channel, null)
+
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                try {
+                    val key = channel.ioThread.executeAfter(
+                        task,
+                        delayMillis.coerceIn(0, MAX_ADMISSION_DELAY_MILLIS),
+                        TimeUnit.MILLISECONDS
+                    )
+                    ScheduledTask { key.remove() }
+                } catch (_: RejectedExecutionException) {
+                    // the I/O thread is stopping, and the connection with it
+                    ScheduledTask {}
+                }
+
+            override fun closeWithoutWaiting(status: WsStatus) {
+                logger.info("$logContext - closing websocket without waiting for the peer: WsStatus ${status.logged()}")
+                WebSockets.sendClose(status.code, status.description, channel, object : WebSocketCallback<Void> {
+                    override fun complete(channel: WebSocketChannel, context: Void?) = IoUtils.safeClose(channel)
+
+                    override fun onError(channel: WebSocketChannel, context: Void?, throwable: Throwable) =
+                        IoUtils.safeClose(channel)
+                })
+                // closing twice is harmless: whichever of the flush and the backstop comes first closes the channel
+                schedule(CLOSE_FLUSH_TIMEOUT_MILLIS) { IoUtils.safeClose(channel) }
+            }
+
+            fun triggerInboundFrame() = inboundFrameHandlers.forEach { it() }
 
             fun triggerPing() = pingHandlers.forEach { it() }
 
@@ -100,6 +138,7 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
                 channel: WebSocketChannel,
                 message: BufferedTextMessage
             ) {
+                socket.triggerInboundFrame()
                 try {
                     socket.triggerMessage(WsMessage(message.data))
                 } catch (e: IOException) {
@@ -121,16 +160,20 @@ class UndertowWebSocketCallBack(private val ws: WsHandler) : WebSocketConnection
             override fun onFullBinaryMessage(
                 channel: WebSocketChannel,
                 message: BufferedBinaryMessage
-            ) =
+            ) {
+                socket.triggerInboundFrame()
                 message.data.resource.forEach { socket.triggerMessage(WsMessage(it)) }
+            }
 
             override fun onFullPingMessage(channel: WebSocketChannel, message: BufferedBinaryMessage) {
+                socket.triggerInboundFrame()
                 // replies with a pong and frees the message
                 super.onFullPingMessage(channel, message)
                 socket.triggerPing()
             }
 
             override fun onFullPongMessage(channel: WebSocketChannel, message: BufferedBinaryMessage) {
+                socket.triggerInboundFrame()
                 message.data.free()
                 socket.triggerPong()
             }
@@ -160,6 +203,14 @@ private fun WsStatus.logged() = "$code ${description.escapedForLog()}"
 
 /** The upgrade path is bounded higher than a station id: it holds the endpoint path too. */
 private const val MAX_LOGGED_PATH = 256
+
+/**
+ * How long a close without waiting for the peer waits for its Close frame to be flushed before closing the channel
+ * anyway. Undertow's `WebSockets.sendClose` takes no timeout: when the peer stopped reading and the TCP send buffer is
+ * full, the flush, and the close in its callback, would otherwise wait for the kernel retransmission timeout, the
+ * connection staying registered meanwhile.
+ */
+internal const val CLOSE_FLUSH_TIMEOUT_MILLIS = 5_000L
 
 fun requiresWebSocketUpgrade(): (HttpServerExchange) -> Boolean = { httpServerExchange ->
     val containsValidConnectionHeader = httpServerExchange.requestHeaders["Connection"]

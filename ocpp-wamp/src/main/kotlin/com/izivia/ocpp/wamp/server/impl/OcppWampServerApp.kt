@@ -32,6 +32,7 @@ import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentMap
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,6 +86,9 @@ class OcppWampServerApp internal constructor(
     private val stationLocks = StationLocks()
     private val shutdown = AtomicBoolean(false)
     private val inFlightInboundCalls = AtomicInteger()
+
+    // server-wide, so that a replacement connection does not reset the count while the calls of the previous one run
+    private val callsPerStation = CallsPerStation(settings.maxCallsPerStation)
     private val callsExecutor: Executor = settings.buildCallsExecutor()
 
     // the admission is looked up as the handler is called, so that a consumer called later or elsewhere still has it
@@ -119,7 +123,9 @@ class OcppWampServerApp internal constructor(
                 request,
                 ocppVersion,
                 settings.timeoutInMs,
-                shutdown
+                shutdown,
+                settings.pingIntervalInMs,
+                settings.effectivePongTimeoutInMs
             )
             val logContext = chargingStationConnection.logContext
             val handler = admission.handlers
@@ -175,6 +181,9 @@ class OcppWampServerApp internal constructor(
                 ws.onPing { notifyControlFrame(logContext, chargingStationConnection, listeners.onWsPingHandler) }
             } else {
                 logger.warn("$logContext websocket does not expose control frames - ping/pong will not be notified")
+                if (settings.pingIntervalInMs > 0) {
+                    logger.warn("$logContext websocket cannot send pings - liveness check disabled")
+                }
             }
 
             logger.info("$logContext connected - number of connections : ${connections.size}")
@@ -320,6 +329,15 @@ class OcppWampServerApp internal constructor(
                     }
                 }
             }
+
+            // last, once every handler is set: a timeout closes the socket through onClose like any other closure
+            chargingStationConnection.liveness?.start()
+            // The connection is registered before this check, and shutdown sets its flag before stopping the timers
+            // of the registered connections: either that loop sees this connection, or this check sees the flag.
+            // Without it, a connection opened while shutdown drains would ping, and could close with 1001.
+            if (shutdown.get()) {
+                chargingStationConnection.liveness?.stop()
+            }
         } catch (e: Exception) {
             logger.error(
                 "Error during new connection with ${request.uri.path.escapedForLog(MAX_LOGGED_PATH)}: " +
@@ -368,31 +386,28 @@ class OcppWampServerApp internal constructor(
      * under it delivers the events of a station in the order its connections were registered and removed.
      */
     private fun <T> withStationLock(ocppId: CSOcppId, block: () -> T): T =
-        stationLocks.withLock(ocppId.lowercase(), block)
+        stationLocks.withLock(stationKey(ocppId), block)
 
     /**
-     * Runs an inbound call on the calls executor, keeping it counted in [inFlightInboundCalls]
-     * until its response has been sent. The caller must have incremented the counter.
+     * Runs an inbound call on the calls executor, keeping it counted in [inFlightInboundCalls] and in the calls of its
+     * station until its response has been sent. The caller must have incremented [inFlightInboundCalls].
      *
-     * A call the executor does not run, by a rejection or otherwise, is answered with an `InternalError` CALLERROR and
-     * reported once as a [OcppErrorCategory.TRANSPORT_ERROR], unless the executor failed with a [VirtualMachineError].
+     * A call beyond [OcppWampServerSettings.maxCallsPerStation], or that the executor does not run, by a rejection or
+     * otherwise, is answered with an `InternalError` CALLERROR and reported once as a
+     * [OcppErrorCategory.TRANSPORT_ERROR], unless the executor failed with a [VirtualMachineError].
      */
     private fun ChargingStationConnection.submitCall(message: WampMessage, call: () -> Unit) {
-        // Claimed by the call when it starts, or by the submission when the executor fails without running it:
-        // whichever claims it releases the count, exactly once, and only whichever claims it answers the call.
-        val claimed = AtomicBoolean(false)
+        val task = InboundCall(ocppId, call)
         try {
-            callsExecutor.execute {
-                if (claimed.compareAndSet(false, true)) {
-                    try {
-                        call()
-                    } finally {
-                        inFlightInboundCalls.decrementAndGet()
-                    }
-                }
+            if (!callsPerStation.tryAcquire(ocppId)) {
+                throw RejectedExecutionException(
+                    "${settings.maxCallsPerStation} calls of the station already in flight"
+                )
             }
+            task.holdsStationSlot = true
+            callsExecutor.execute(task)
         } catch (t: Throwable) {
-            if (claimed.compareAndSet(false, true)) {
+            if (task.claim()) {
                 // The executor did not run the call: nothing else reports or answers it.
                 if (t !is VirtualMachineError) {
                     try {
@@ -405,11 +420,11 @@ class OcppWampServerApp internal constructor(
                         reportedFailure = e
                         throw e
                     } finally {
-                        inFlightInboundCalls.decrementAndGet()
+                        task.release()
                     }
                     return
                 }
-                inFlightInboundCalls.decrementAndGet()
+                task.release()
                 errorListener?.notifySafely(errorEvent(OcppErrorCategory.TRANSPORT_ERROR, message, cause = t))
             }
             // Otherwise the executor ran the call on this thread, which has already answered or reported it.
@@ -451,6 +466,7 @@ class OcppWampServerApp internal constructor(
         chargingStationConnection: ChargingStationConnection,
         t: Throwable? = null
     ) = withStationLock(chargingStationConnection.ocppId) {
+        chargingStationConnection.liveness?.stop()
         val chargingStationOcppId = chargingStationConnection.ocppId
         val currentConnection = connections[chargingStationOcppId]
         // a control frame being notified completes before the removal
@@ -504,6 +520,8 @@ class OcppWampServerApp internal constructor(
 
     fun shutdown() {
         shutdown.set(true)
+        // before the drain, which may last timeoutInMs: no Ping, and no liveness close, while the calls are answered
+        connections.values.forEach { it?.liveness?.stop() }
         // an Error still propagates, as from every listener, once the calls executor the toolkit owns is shut down
         try {
             awaitInFlightInboundCalls()
@@ -562,8 +580,7 @@ class OcppWampServerApp internal constructor(
     }
 
     // a task shutdownNow returns never ran, so its call never claimed it: release its count here, exactly once
-    private fun ToolkitOwnedExecutor.shutdownNowCounted(): Int =
-        shutdownNow().size.also { inFlightInboundCalls.addAndGet(-it) }
+    private fun ToolkitOwnedExecutor.shutdownNowCounted(): Int = shutdownNow().count { (it as InboundCall).drop() }
 
     /**
      * Waits up to [OcppWampServerSettings.timeoutInMs] for the inbound calls in flight to be answered. On a timeout,
@@ -591,8 +608,8 @@ class OcppWampServerApp internal constructor(
         val dropped = ArrayList<Runnable>()
         // a drained task never runs, so its call never claims it: release its count here, exactly once
         executor.queue.drainTo(dropped)
+        dropped.forEach { (it as InboundCall).drop() }
         if (dropped.isNotEmpty()) {
-            inFlightInboundCalls.addAndGet(-dropped.size)
             logger.warn("shutting down - ${dropped.size} queued inbound calls dropped without an answer")
         }
     }
@@ -620,7 +637,74 @@ class OcppWampServerApp internal constructor(
     fun getChargingStationOcppVersion(ocppId: CSOcppId): OcppVersion =
         getChargingStationConnection(ocppId).ocppVersion
 
+    /** The inbound calls in flight per [stationKey], the stations with none left out. */
+    internal fun callsInFlightPerStation(): Map<String, Int> = callsPerStation.snapshot()
+
     fun newRoutingHandler() = websockets(ocppWsEndpoint.uriTemplate.toString() bind ::newConnection)
+
+    /**
+     * An inbound call submitted to the calls executor. Claimed by the call when it starts, by the submission when the
+     * executor fails without running it, or by the shutdown when it drops it from the queue: whichever claims it
+     * releases its counts, exactly once, and only the call or the submission answers it.
+     */
+    private inner class InboundCall(private val ocppId: CSOcppId, private val call: () -> Unit) : Runnable {
+        private val claimed = AtomicBoolean(false)
+
+        // set before the submission, which happens-before the run and the drop of the task
+        var holdsStationSlot = false
+
+        fun claim(): Boolean = claimed.compareAndSet(false, true)
+
+        /** Releases the counts of a claimed call: the call in flight, and the slot of its station when it took one. */
+        fun release() {
+            if (holdsStationSlot) {
+                callsPerStation.release(ocppId)
+            }
+            inFlightInboundCalls.decrementAndGet()
+        }
+
+        /** Claims and releases a call dropped without running: returns whether it was still unclaimed. */
+        fun drop(): Boolean = claim().also { if (it) release() }
+
+        override fun run() {
+            if (claim()) {
+                try {
+                    call()
+                } finally {
+                    release()
+                }
+            }
+        }
+    }
+
+    /**
+     * The inbound calls in flight of each station, by [stationKey], up to [max] each: a station with none has no entry.
+     */
+    private class CallsPerStation(private val max: Int) {
+        private val counts = ConcurrentHashMap<String, Int>()
+
+        /** Takes a slot of the station [ocppId], unless it already has [max] calls in flight. */
+        fun tryAcquire(ocppId: CSOcppId): Boolean {
+            var acquired = false
+            counts.compute(stationKey(ocppId)) { _, count ->
+                val current = count ?: 0
+                if (current < max) {
+                    acquired = true
+                    current + 1
+                } else {
+                    count
+                }
+            }
+            return acquired
+        }
+
+        /** Releases a slot [tryAcquire] took, removing the station once it has no call in flight. */
+        fun release(ocppId: CSOcppId) {
+            counts.computeIfPresent(stationKey(ocppId)) { _, count -> if (count <= 1) null else count - 1 }
+        }
+
+        fun snapshot(): Map<String, Int> = HashMap(counts)
+    }
 
     private class ChargingStationConnection(
         val timestamp: Instant,
@@ -630,10 +714,21 @@ class OcppWampServerApp internal constructor(
         val request: Request,
         val ocppVersion: OcppVersion,
         timeoutInMs: Long,
-        shutdown: AtomicBoolean
+        shutdown: AtomicBoolean,
+        pingIntervalInMs: Long,
+        pongTimeoutInMs: Long
     ) {
         /** The station id, escaped, and the connection id, to start the log lines of this connection. */
         val logContext = "[${ocppId.escapedForLog()}] [$wsConnectionId]"
+
+        /** The Ping timer of this connection, when the server pings and the socket can send a Ping. */
+        val liveness: ConnectionLiveness? = (ws as? ControlFrameAwareWebsocket)
+            ?.takeIf { pingIntervalInMs > 0 }
+            ?.let {
+                ConnectionLiveness(it, pingIntervalInMs, pongTimeoutInMs) {
+                    logger.warn("$logContext no frame within ${pongTimeoutInMs}ms after a ping - closing")
+                }
+            }
 
         val callManager: WampCallManager =
             WampCallManager(logger, { m: String -> ws.send(WsMessage(m)) }, timeoutInMs, shutdown)
@@ -651,8 +746,10 @@ class OcppWampServerApp internal constructor(
         fun sendBlocking(message: WampMessage, startCall: Instant, timeoutInMs: Long? = null): WampMessage =
             callManager.callBlocking(logContext, startCall, message, timeoutInMs)
 
+        /** Stops the Ping timer, then closes the socket: on a replacement, and on shutdown. */
         fun close() {
             logger.info("$logContext - closing")
+            liveness?.stop()
             ws.close()
         }
 
@@ -667,17 +764,23 @@ class OcppWampServerApp internal constructor(
             ConcurrentHashMap<String, ChargingStationConnection?>()
         val values get() = connections.values
 
-        operator fun get(ocppId: String) = connections[ocppId.lowercase()]
+        operator fun get(ocppId: String) = connections[stationKey(ocppId)]
         operator fun set(ocppId: String, connection: ChargingStationConnection) {
-            connections[ocppId.lowercase()] = connection
+            connections[stationKey(ocppId)] = connection
         }
 
         fun remove(connection: ChargingStationConnection) =
-            connections.remove(connection.ocppId.lowercase(), connection)
+            connections.remove(stationKey(connection.ocppId), connection)
 
         val size: Int get() = connections.size
     }
 }
+
+/**
+ * The key of the station [ocppId] in every per-station registry of the server (connections, locks, calls in flight):
+ * the ids of a station are compared case-insensitively, so that no registry tells apart two cases of one id.
+ */
+private fun stationKey(ocppId: CSOcppId): String = ocppId.lowercase()
 
 /** The upgrade path is bounded higher than a station id: it holds the endpoint path too. */
 private const val MAX_LOGGED_PATH = 256

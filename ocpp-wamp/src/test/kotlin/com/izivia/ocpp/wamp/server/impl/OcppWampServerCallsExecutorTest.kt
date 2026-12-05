@@ -42,6 +42,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,6 +63,7 @@ class OcppWampServerCallsExecutorTest {
             get { timeoutInMs }.isEqualTo(30_000)
             get { maxConcurrentCalls }.isEqualTo(32 * Runtime.getRuntime().availableProcessors())
             get { maxQueuedCalls }.isEqualTo(1024)
+            get { maxCallsPerStation }.isEqualTo(4)
         }
         val executor = settings.buildCallsExecutor()
         try {
@@ -85,6 +87,10 @@ class OcppWampServerCallsExecutorTest {
         expectThrows<IllegalArgumentException> { OcppWampServerSettings(maxQueuedCalls = -1) }
             .get { message }.isNotNull().contains("maxQueuedCalls").contains("-1")
         expectThat(OcppWampServerSettings(200, maxQueuedCalls = 0).maxQueuedCalls).isEqualTo(0)
+        expectThrows<IllegalArgumentException> { OcppWampServerSettings(maxCallsPerStation = 0) }
+            .get { message }.isNotNull().contains("maxCallsPerStation").contains("0")
+        expectThrows<IllegalArgumentException> { OcppWampServerSettings(maxCallsPerStation = -2) }
+            .get { message }.isNotNull().contains("maxCallsPerStation").contains("-2")
     }
 
     @Test
@@ -165,19 +171,164 @@ class OcppWampServerCallsExecutorTest {
     }
 
     @Test
-    fun `should reject another station's call once one station holds every thread`() {
-        // the bound is global, with no fairness between stations
-        withServer(OcppWampServerSettings(maxConcurrentCalls = 2, maxQueuedCalls = 0)) {
+    fun `should reject a station's call beyond its bound while another station is still served`() {
+        withServer(OcppWampServerSettings(maxConcurrentCalls = 3, maxQueuedCalls = 0, maxCallsPerStation = 2)) {
             val busy = connect("CS1")
             val other = connect("CS2")
             busy.send(blocked("block-1"), blocked("block-2"))
             awaitStarted(2)
 
+            // without the bound per station, this call would take the last thread
+            busy.send(blocked("over-1"))
+            expectThat(busy.next()).isEqualTo("""[4,"over-1","InternalError","Internal error",{}]""")
             other.send(call("other-1"))
 
-            expectThat(other.next()).isEqualTo("""[4,"other-1","InternalError","Internal error",{}]""")
+            expectThat(other.next().resultId()).isEqualTo("other-1")
             release()
             expectThat((1..2).map { busy.next().resultId() }).containsExactlyInAnyOrder("block-1", "block-2")
+            expectThat(busy.noMoreFrames()).isTrue()
+            expectThat(runs["over-1"]).isNull()
+            expectThat(events).single().and {
+                get { category }.isEqualTo(OcppErrorCategory.TRANSPORT_ERROR)
+                get { errorCode }.isEqualTo(MessageErrorCode.INTERNAL_ERROR)
+                get { ocppId }.isEqualTo("CS1")
+                get { messageId }.isEqualTo("over-1")
+                get { cause }.isA<RejectedExecutionException>()
+            }
+            awaitNoCallInFlight()
+        }
+    }
+
+    @Test
+    fun `should count the calls of a station over its successive connections`() {
+        withServer(OcppWampServerSettings(maxConcurrentCalls = 3, maxQueuedCalls = 0, maxCallsPerStation = 2)) {
+            val first = connect("CS1")
+            first.send(blocked("block-1"), blocked("block-2"))
+            awaitStarted(2)
+
+            // the replacement connection does not reset the count while the calls of the first one still run
+            val second = connect("CS1")
+            second.send(call("again-1"))
+            expectThat(second.next()).isEqualTo("""[4,"again-1","InternalError","Internal error",{}]""")
+
+            release()
+            // the calls of the closed connection still free their slots once they end
+            awaitNoCallInFlight()
+            second.send(call("again-2"))
+            expectThat(second.next().resultId()).isEqualTo("again-2")
+            expectThat(events.map { it.messageId }).isEqualTo(listOf("again-1"))
+        }
+    }
+
+    @Test
+    fun `should count the calls of a station over its connections whatever the case of its id`() {
+        withServer(OcppWampServerSettings(maxConcurrentCalls = 3, maxQueuedCalls = 0, maxCallsPerStation = 2)) {
+            val first = connect("CP1")
+            first.send(blocked("block-1"), blocked("block-2"))
+            awaitStarted(2)
+
+            // the server registers the connections of a station case-insensitively: so does the bound
+            val second = connect("cp1")
+            second.send(call("again-1"))
+            expectThat(second.next()).isEqualTo("""[4,"again-1","InternalError","Internal error",{}]""")
+
+            release()
+            awaitNoCallInFlight()
+            expectThat(events.map { it.messageId }).isEqualTo(listOf("again-1"))
+        }
+    }
+
+    @Test
+    fun `should free the slot of a station once its call is answered`() {
+        withServer(OcppWampServerSettings(maxCallsPerStation = 1)) {
+            val station = connect("CS1")
+            station.send(call("call-1"))
+            expectThat(station.next().resultId()).isEqualTo("call-1")
+            awaitNoCallInFlight()
+
+            station.send(call("call-2"))
+            expectThat(station.next().resultId()).isEqualTo("call-2")
+            expectThat(events.toList()).isEqualTo(emptyList())
+        }
+    }
+
+    @Test
+    fun `should free the slot of a station once its handler failed`() {
+        withServer(OcppWampServerSettings(maxCallsPerStation = 1)) {
+            val station = connect("CS1")
+            station.send(failing("fail-1"))
+            expectThat(station.next()).isEqualTo("""[4,"fail-1","InternalError","Internal error",{}]""")
+            awaitNoCallInFlight()
+
+            station.send(call("call-1"))
+            expectThat(station.next().resultId()).isEqualTo("call-1")
+            expectThat(events).single().get { category }.isEqualTo(OcppErrorCategory.HANDLER_ERROR)
+        }
+    }
+
+    @Test
+    fun `should free the slot of a station once the executor rejected its call`() {
+        withServer(OcppWampServerSettings(maxConcurrentCalls = 1, maxQueuedCalls = 0, maxCallsPerStation = 1)) {
+            val station = connect("CS1")
+            val other = connect("CS2")
+            other.send(blocked("block-1"))
+            awaitStarted(1)
+
+            station.send(call("rejected-1"))
+            expectThat(station.next()).isEqualTo("""[4,"rejected-1","InternalError","Internal error",{}]""")
+            awaitCallsInFlight(mapOf("cs2" to 1))
+
+            release()
+            expectThat(other.next().resultId()).isEqualTo("block-1")
+            awaitNoCallInFlight()
+            station.send(call("call-1"))
+            expectThat(station.next().resultId()).isEqualTo("call-1")
+            expectThat(events).single().get { cause }.isA<RejectedExecutionException>()
+        }
+    }
+
+    @Test
+    fun `should free the slots of the calls dropped when the shutdown drain times out`() {
+        withServer(OcppWampServerSettings(timeoutInMs = 300, maxConcurrentCalls = 1, maxQueuedCalls = 1)) {
+            val station = connect("CS1")
+            // never released before the end of the test: only an interruption ends it
+            station.send(blocked("block-1"))
+            awaitStarted(1)
+            station.send(call("queued-1"))
+            awaitQueued(1)
+
+            wampServer.shutdown()
+
+            expectThat(runs["queued-1"]).isNull()
+            awaitNoCallInFlight()
+        }
+    }
+
+    @Test
+    fun `should bound the calls of a station on an executor of the caller`() {
+        val own = Executors.newFixedThreadPool(4)
+        try {
+            val settings = object : OcppWampServerSettings(maxCallsPerStation = 1) {
+                override fun buildCallsExecutor(): Executor = own
+            }
+            withServer(settings) {
+                val busy = connect("CS1")
+                val other = connect("CS2")
+                busy.send(blocked("block-1"))
+                awaitStarted(1)
+
+                busy.send(call("over-1"))
+                expectThat(busy.next()).isEqualTo("""[4,"over-1","InternalError","Internal error",{}]""")
+                other.send(call("other-1"))
+                expectThat(other.next().resultId()).isEqualTo("other-1")
+
+                release()
+                expectThat(busy.next().resultId()).isEqualTo("block-1")
+                expectThat(events).single().get { messageId }.isEqualTo("over-1")
+                awaitNoCallInFlight()
+            }
+        } finally {
+            own.shutdownNow()
         }
     }
 
@@ -283,6 +434,8 @@ class OcppWampServerCallsExecutorTest {
 
     private fun blocked(id: String) = """[2,"$id","Heartbeat",{"block":true}]"""
 
+    private fun failing(id: String) = """[2,"$id","Heartbeat",{"fail":true}]"""
+
     private fun blockedUntilClosed(id: String) = """[2,"$id","Heartbeat",{"untilClosed":true}]"""
 
     private fun String.resultId(): String =
@@ -312,7 +465,9 @@ class OcppWampServerCallsExecutorTest {
         fun onAction(msg: WampMessage): WampMessage {
             threads.add(Thread.currentThread())
             counts.computeIfAbsent(msg.msgId) { AtomicInteger() }.incrementAndGet()
-            if (msg.payload.contains("untilClosed")) {
+            if (msg.payload.contains("fail")) {
+                throw IllegalStateException("failing on purpose")
+            } else if (msg.payload.contains("untilClosed")) {
                 started.add(msg.msgId)
                 check(connectionClosed.await(10, TimeUnit.SECONDS)) { "no connection closed for ${msg.msgId}" }
             } else if (msg.payload.contains("block")) {
@@ -334,6 +489,20 @@ class OcppWampServerCallsExecutorTest {
             val start = TimeSource.Monotonic.markNow()
             while (queue.size < count) {
                 if (start.elapsedNow() > 5.seconds) throw AssertionError("$count calls not queued within 5 s")
+                Thread.sleep(5)
+            }
+        }
+
+        fun awaitNoCallInFlight() = awaitCallsInFlight(emptyMap())
+
+        // the slot of a call is freed once its answer is sent: poll the count, within a bound that fails loudly
+        fun awaitCallsInFlight(expected: Map<String, Int>) {
+            val app = wampServer as UndertowOcppWampServer
+            val start = TimeSource.Monotonic.markNow()
+            while (app.callsInFlightPerStation() != expected) {
+                if (start.elapsedNow() > 5.seconds) {
+                    throw AssertionError("calls in flight ${app.callsInFlightPerStation()}, expected $expected")
+                }
                 Thread.sleep(5)
             }
         }
@@ -404,7 +573,7 @@ class OcppWampServerCallsExecutorTest {
         val builtExecutor = AtomicReference<Executor>()
         // returns the very executor the settings build, so that its ownership is unchanged
         val recording = object : OcppWampServerSettings(
-            settings.timeoutInMs, settings.maxConcurrentCalls, settings.maxQueuedCalls
+            settings.timeoutInMs, settings.maxConcurrentCalls, settings.maxQueuedCalls, settings.maxCallsPerStation
         ) {
             override fun buildCallsExecutor() = settings.buildCallsExecutor().also { builtExecutor.set(it) }
         }

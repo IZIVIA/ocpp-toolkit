@@ -20,7 +20,10 @@ import kotlin.time.Instant
  * [onWsPongHandler] and [onWsPingHandler] report transport-level activity only: a station whose OCPP
  * application is stuck may still answer control frames. They never imply that an OCPP message was received.
  * They are invoked on the WebSocket IO thread and must not block: the connection can be neither replaced nor
- * unregistered while they run.
+ * unregistered while they run. The server sends Pings only when [OcppWampServerSettings.pingIntervalInMs] is set;
+ * a connection then silent for [OcppWampServerSettings.pongTimeoutInMs] after a Ping is closed with 1001 (Going Away)
+ * and reported to [onWsCloseHandler], with no event of its own. That check is transport liveness too, distinct from
+ * the OCPP `Heartbeat`.
  *
  * A control frame is reported only if its connection is the current connection of the station: frames from a
  * replaced or closed connection are dropped. A reported frame is always notified before the
