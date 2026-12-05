@@ -616,8 +616,14 @@ With `ocpp-wamp`, pass it to `OcppWampServer.asServer(port, admission)`. With `t
 - `timeout` must be at least 1 ms, the precision of Undertow's timers, or `Dispatched` throws an
   `IllegalArgumentException`; a timeout longer than about 73 years is treated as 73 years.
 - An admission keeps its slot until its callbacks return, not until its timeout. A callback that hangs keeps its slot,
-  so once all slots are taken every handshake gets the 503; with Undertow's worker pool it also keeps the server's
-  `stop()` waiting. Give the authorizer's own I/O, such as a database query, a timeout of its own.
+  so once all slots are taken every handshake gets the 503. Give the authorizer's own I/O, such as a database query, a
+  timeout of its own.
+- With Undertow's worker pool, a callback that hangs also keeps the server's `stop()` waiting, up to the
+  `shutdownTimeout` of `Undertow` (5 s by default, `Undertow.DEFAULT_SHUTDOWN_TIMEOUT`; `CSMS` and
+  `OcppWampServer.asServer` use the default). Past it, Undertow shuts its worker pool down at once and `stop()`
+  returns: the thread running the callback is interrupted, and its handshake is never upgraded. Every other task still
+  on that pool is interrupted too, a SOAP request in flight included; `CSMS.stop()` only reaches this point once its
+  transports have drained. An executor you pass is not affected: `stop()` neither waits for it nor interrupts it.
 - The toolkit never shuts down an executor you pass: you own it. It must run or reject (with a
   `RejectedExecutionException`) every task: a policy that silently discards a task never gives its slot back. Any
   other `Exception` thrown by its `execute` is treated as a rejection (503 with `Retry-After: 5`); an `Error` is not

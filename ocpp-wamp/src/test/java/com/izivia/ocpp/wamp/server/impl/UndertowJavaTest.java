@@ -31,5 +31,16 @@ class UndertowJavaTest {
         Undertow undertow = new Undertow(8000, true, exchange -> WebSocketUpgradeDecision.Accept.INSTANCE, Set.of(), admission);
 
         assertEquals(admission, undertow.getAdmission());
+        assertEquals(Undertow.DEFAULT_SHUTDOWN_TIMEOUT, undertow.getShutdownTimeout());
+    }
+
+    @Test
+    void fullConstructorSetsTheShutdownTimeout() {
+        Undertow undertow = new Undertow(
+            8000, true, exchange -> WebSocketUpgradeDecision.Accept.INSTANCE, Set.of(),
+            AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500)
+        );
+
+        assertEquals(Duration.ofMillis(500), undertow.getShutdownTimeout());
     }
 }

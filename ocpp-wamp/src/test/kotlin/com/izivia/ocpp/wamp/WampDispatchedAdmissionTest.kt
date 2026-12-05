@@ -25,6 +25,7 @@ import org.http4k.core.Status
 import org.http4k.server.Http4kServer
 import org.http4k.server.asServer
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -413,6 +414,33 @@ class WampDispatchedAdmissionTest {
     }
 
     @Test
+    fun `admission hanging on the worker pool keeps stop waiting only until the shutdown timeout`() {
+        val gate = hold("CS1")
+        // no executor: the admission runs on Undertow's worker pool, which stop() waits for
+        val server = start(
+            AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)),
+            shutdownTimeout = Duration.ofMillis(500),
+        )
+
+        try {
+            val pending = handshakeAsync("CS1")
+            awaitOrFail(gate.entered, "admission of CS1 started")
+
+            // the callback waits 10 s for its gate: an unbounded stop() would wait as long
+            assertTimeoutPreemptively(Duration.ofSeconds(3), { server.stop() }, "stop() within the shutdown timeout")
+
+            expect {
+                that(gate.interrupted.await(5, SECONDS)).describedAs("admission of CS1 interrupted").isTrue()
+                that(pending.get(5, SECONDS).status).isNotEqualTo(101)
+                that(events).isEmpty()
+            }
+        } finally {
+            gate.release.countDown()
+            server.stop()
+        }
+    }
+
+    @Test
     fun `dispatched admission upgrades again once the server has been restarted`() {
         val server = start(AdmissionExecution.Dispatched(maxConcurrent = 1, timeout = Duration.ofSeconds(10)))
 
@@ -490,6 +518,7 @@ class WampDispatchedAdmissionTest {
     private class Gate(parties: Int) {
         val entered = CountDownLatch(parties)
         val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(parties)
     }
 
     // an executor telling when each of its tasks has returned. With [entered], the submission returns once the
@@ -521,7 +550,12 @@ class WampDispatchedAdmissionTest {
         ioThread.set(exch.ioThread)
         gates[exch.requestURI.substringAfterLast('/')]?.let { gate ->
             gate.entered.countDown()
-            gate.release.await(10, SECONDS)
+            try {
+                gate.release.await(10, SECONDS)
+            } catch (e: InterruptedException) {
+                gate.interrupted.countDown()
+                throw e
+            }
         }
         admit(exch)
     }
@@ -542,10 +576,12 @@ class WampDispatchedAdmissionTest {
     private fun start(
         admission: AdmissionExecution,
         wamp: OcppWampServer = wampServer(),
+        shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
         configure: Undertow.() -> Unit = {},
     ): Http4kServer {
         val config = wamp.config()
-        val undertow = Undertow(port, false, gated(config.admitWebSocket), config.wsSubprotocols, admission)
+        val undertow =
+            Undertow(port, false, gated(config.admitWebSocket), config.wsSubprotocols, admission, shutdownTimeout)
             .apply { ioThreads = 1 }
             .apply(configure)
         return PolyHandler(http = { HttpResponse(Status.OK).body("pong") }, ws = config.handler)
