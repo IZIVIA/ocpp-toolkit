@@ -34,14 +34,7 @@ class OcppWampServerJavaTest {
     }
 
     @Test
-    void asServerWithTheAdmission() {
-        Http4kServer http4kServer = OcppWampServerKt.asServer(server, 8000, AdmissionExecution.Inline.INSTANCE);
-
-        assertNotNull(http4kServer);
-    }
-
-    @Test
-    void asServerWithTheShutdownTimeout() {
+    void asServerWithTheAdmissionAndTheShutdownTimeout() {
         Http4kServer http4kServer = OcppWampServerKt.asServer(
             server, 8000, AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500)
         );

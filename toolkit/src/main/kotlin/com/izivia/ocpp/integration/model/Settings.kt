@@ -68,16 +68,6 @@ data class CSMSSettings(
     constructor(servers: List<ServerSetting>) :
         this(servers, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
-    /**
-     * Servers whose `stop()` waits up to [Undertow.DEFAULT_SHUTDOWN_TIMEOUT] for their worker pool: the constructor of
-     * the releases before [shutdownTimeout], kept for the Java and compiled callers.
-     */
-    // its default value keeps the synthetic constructor the callers compiled against the previous releases use
-    constructor(
-        servers: List<ServerSetting>,
-        admission: AdmissionExecution = AdmissionExecution.Inline,
-    ) : this(servers, admission, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
-
     init {
         require(shutdownTimeout >= Duration.ofMillis(1)) { "shutdownTimeout must be at least 1 ms: $shutdownTimeout" }
         // the first WebSocket endpoint claiming an upgrade request decides: a second one on the same path and port

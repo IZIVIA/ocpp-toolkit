@@ -19,8 +19,8 @@ import java.time.Duration
 
 /**
  * The Kotlin calls of the [CSMS] and [CSMSSettings] constructors: this source fails to compile when one of them
- * becomes ambiguous between the constructors of the releases before admission, before the shutdown timeout, and the
- * one taking both.
+ * becomes ambiguous between the constructor of the releases before admission and the one taking both the admission
+ * and the shutdown timeout.
  */
 class CSMSCallShapesTest {
 

@@ -51,18 +51,6 @@ class CSMS(
     shutdownTimeout: Duration = Undertow.DEFAULT_SHUTDOWN_TIMEOUT,
 ) {
     /**
-     * A CSMS whose [stop] waits up to [Undertow.DEFAULT_SHUTDOWN_TIMEOUT] for the worker pool of each server: the
-     * constructor of the releases before the shutdown timeout, kept for the Java and compiled callers.
-     */
-    // its default value keeps the synthetic constructor the callers compiled against the previous releases use
-    constructor(
-        transports: Map<ServerTransport, Pair<Int, Set<OcppVersion>>>,
-        csmsApis: Set<CSMSCallbacks>,
-        fn: (String) -> ChargingStationConfig,
-        admission: AdmissionExecution = AdmissionExecution.Inline,
-    ) : this(transports, csmsApis, fn, admission, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
-
-    /**
      * A CSMS whose WebSocket admission runs on the I/O thread: the constructor of the releases before the admission,
      * kept for the Java and compiled callers.
      */

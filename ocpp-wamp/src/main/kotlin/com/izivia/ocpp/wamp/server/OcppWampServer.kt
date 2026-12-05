@@ -108,22 +108,12 @@ fun OcppWampServer.asServer(
 }
 
 /**
- * An Undertow server for this OCPP WebSocket server, listening on [port], whose `stop()` waits up to
- * [Undertow.DEFAULT_SHUTDOWN_TIMEOUT]: the signature of the releases before the shutdown timeout, kept for the Java and
- * compiled callers.
- */
-// its default values keep the synthetic function the callers compiled against the previous releases use
-fun OcppWampServer.asServer(
-    port: Int = 8000,
-    admission: AdmissionExecution = AdmissionExecution.Inline,
-): Http4kServer = asServer(port, admission, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
-
-/**
  * An Undertow server for this OCPP WebSocket server, listening on [port], whose admission runs on the I/O thread: the
  * signature of the releases before the admission, kept for the Java and compiled callers.
  */
 // its default value keeps the synthetic function the callers compiled against the previous releases use
-fun OcppWampServer.asServer(port: Int = 8000): Http4kServer = asServer(port, AdmissionExecution.Inline)
+fun OcppWampServer.asServer(port: Int = 8000): Http4kServer =
+    asServer(port, AdmissionExecution.Inline, Undertow.DEFAULT_SHUTDOWN_TIMEOUT)
 
 interface OcppWampServer {
 

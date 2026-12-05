@@ -29,16 +29,7 @@ class CSMSJavaTest {
     }
 
     @Test
-    void csmsConstructorWithTheAdmission() {
-        CSMS csms = new CSMS(Map.of(), Set.of(), ocppId -> {
-            throw new AssertionError("not called");
-        }, AdmissionExecution.Inline.INSTANCE);
-
-        assertNotNull(csms);
-    }
-
-    @Test
-    void csmsConstructorWithTheShutdownTimeout() {
+    void csmsConstructorWithTheAdmissionAndTheShutdownTimeout() {
         CSMS csms = new CSMS(Map.of(), Set.of(), ocppId -> {
             throw new AssertionError("not called");
         }, AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500));
@@ -58,17 +49,12 @@ class CSMSJavaTest {
     }
 
     @Test
-    void csmsSettingsConstructorWithTheAdmission() {
-        CSMSSettings settings = new CSMSSettings(List.of(), AdmissionExecution.Inline.INSTANCE);
+    void csmsSettingsConstructorWithTheAdmissionAndTheShutdownTimeout() {
+        AdmissionExecution admission = new AdmissionExecution.Dispatched(4, Duration.ofSeconds(1), null);
 
-        assertEquals(AdmissionExecution.Inline.INSTANCE, settings.getAdmission());
-        assertEquals(Undertow.DEFAULT_SHUTDOWN_TIMEOUT, settings.getShutdownTimeout());
-    }
+        CSMSSettings settings = new CSMSSettings(List.of(), admission, Duration.ofMillis(500));
 
-    @Test
-    void csmsSettingsConstructorWithTheShutdownTimeout() {
-        CSMSSettings settings = new CSMSSettings(List.of(), AdmissionExecution.Inline.INSTANCE, Duration.ofMillis(500));
-
+        assertEquals(admission, settings.getAdmission());
         assertEquals(Duration.ofMillis(500), settings.getShutdownTimeout());
     }
 }

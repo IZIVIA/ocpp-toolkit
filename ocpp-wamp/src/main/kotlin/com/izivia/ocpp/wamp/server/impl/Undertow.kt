@@ -65,19 +65,6 @@ class Undertow(val port: Int = 8000, val enableHttp2: Boolean,
         wsSubprotocols: Set<String> = setOf(),
     ) : this(port, enableHttp2, admitWebSocket, wsSubprotocols, AdmissionExecution.Inline, DEFAULT_SHUTDOWN_TIMEOUT)
 
-    /**
-     * A server whose `stop()` waits up to [DEFAULT_SHUTDOWN_TIMEOUT]: the constructor of the releases before
-     * [shutdownTimeout], kept for the Java and compiled callers.
-     */
-    // its default values keep the synthetic constructor the callers compiled against the previous releases use
-    constructor(
-        port: Int = 8000,
-        enableHttp2: Boolean,
-        admitWebSocket: (HttpServerExchange) -> WebSocketUpgradeDecision? = { WebSocketUpgradeDecision.Accept },
-        wsSubprotocols: Set<String> = setOf(),
-        admission: AdmissionExecution = AdmissionExecution.Inline,
-    ) : this(port, enableHttp2, admitWebSocket, wsSubprotocols, admission, DEFAULT_SHUTDOWN_TIMEOUT)
-
     companion object {
         /** How long `stop()` waits for the tasks of Undertow's worker pool unless told otherwise. */
         @JvmField

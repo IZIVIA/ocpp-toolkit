@@ -9,7 +9,7 @@ import java.time.Duration
 
 /**
  * The Kotlin calls of [asServer]: this source fails to compile when one of them becomes ambiguous between the
- * signatures of the releases before admission, before the shutdown timeout, and the one taking both.
+ * signature of the releases before admission and the one taking both the admission and the shutdown timeout.
  */
 class AsServerCallShapesTest {
 

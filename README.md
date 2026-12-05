@@ -638,7 +638,7 @@ With `ocpp-wamp`, pass it to `OcppWampServer.asServer(port, admission)`. With `t
   no connect nor close event.
 
 `CSMSSettings` and `CSMS` keep their earlier constructors for compiled code, and `OcppWampServer.asServer` its earlier
-signatures, but code calling the `copy` function of `CSMSSettings` must be recompiled: its signature changes with the
+signature, but code calling the `copy` function of `CSMSSettings` must be recompiled: its signature changes with the
 new `admission` and `shutdownTimeout` parameters.
 
 ## Observing OCPP errors
