@@ -2,6 +2,7 @@ package com.izivia.ocpp.wamp.server.impl
 
 import com.izivia.ocpp.OcppVersion.OCPP_1_6
 import com.izivia.ocpp.wamp.messages.WampMessage
+import com.izivia.ocpp.wamp.messages.WampMessageMeta
 import com.izivia.ocpp.wamp.messages.WampMessageType
 import com.izivia.ocpp.wamp.server.OcppWampServerHandler
 import org.http4k.core.Method.GET
@@ -637,15 +638,47 @@ class OcppWampServerAppConnectionsTest {
 
     @Test
     fun `should stop pinging on shutdown`() {
+        val entered = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        handlers = { listOf(blockingHandler(entered, released)) }
         val socket = connectPinged("CS1")
         socket.advanceBy(1_000)
+        socket.receiveText(WampMessage.Call("1", "Heartbeat", "{}").toJson())
+        expectThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
 
-        pingApp.shutdown()
-        socket.advanceBy(10_000)
+        // the call in flight holds the shutdown in its drain, before the connection is closed
+        val stopping = thread { pingApp.shutdown() }
+        try {
+            awaitSleeping(stopping)
+            socket.advanceBy(10_000)
 
-        expectThat(socket.sentPings).isEqualTo(1)
-        expectThat(socket.closedWith).isNull()
-        expectThat(socket.pendingTasks).isEqualTo(0)
+            expectThat(socket.sentPings).isEqualTo(1)
+            expectThat(socket.closedWith).isNull()
+            expectThat(socket.pendingTasks).isEqualTo(0)
+        } finally {
+            released.countDown()
+            stopping.join(5_000)
+        }
+    }
+
+    /** A handler whose every call signals [entered], then blocks until [released] before answering. */
+    private fun blockingHandler(entered: CountDownLatch, released: CountDownLatch) = object : OcppWampServerHandler {
+        override fun accept(ocppId: String) = true
+
+        override fun onAction(meta: WampMessageMeta, msg: WampMessage): WampMessage? {
+            entered.countDown()
+            released.await(5, TimeUnit.SECONDS)
+            return WampMessage.CallResult(msg.msgId, "{}")
+        }
+    }
+
+    /** Waits until [thread] sleeps: the shutdown only sleeps in its drain, once it has stopped the Ping timers. */
+    private fun awaitSleeping(thread: Thread) {
+        val deadline = TimeSource.Monotonic.markNow() + 5.seconds
+        while (thread.state != Thread.State.TIMED_WAITING) {
+            check(deadline.hasNotPassedNow()) { "shutdown not draining" }
+            Thread.sleep(5)
+        }
     }
 
     private fun blockNextPong(receivePong: () -> Unit): () -> Unit {
